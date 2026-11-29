@@ -26,6 +26,14 @@ Run type checks, builds, and automated backend, CLI, and Pixel tests with:
 npm run test:local
 ```
 
-Legacy RexWeb integration checks are available with `npm run test:explorer:rexweb` inside Rex when RexWeb is installed.
+To check the UI in the actual Pixel host:
+
+```sh
+npm run test:pixel:ui
+```
+
+This opens a temporary test tab, sends keyboard shortcuts through Rex to Pixel, and checks file search, the command palette, tab switching, and focus restoration. It closes the tab afterward and prints the location of a captured picker screenshot.
+
+The test uses `REX_SESSION` when set, otherwise it discovers the session if exactly one exists. To select among multiple sessions, run `npm run test:pixel:ui -- session:YOUR_SESSION_ID`.
 
 To build and test the macOS ARM64 standalone executable, see the [standalone build guide](standalone.md).

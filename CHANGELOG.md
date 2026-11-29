@@ -4,7 +4,7 @@
 
 ### Upgrade requirement
 
-The viewer now opens in [RexWeb](https://github.com/acoyfellow/rexweb) instead of terminal-browser. Install RexWeb, ensure `rexweb` is on your PATH, and run `rexweb doctor` before using `local-diff`. Requires macOS 14 or newer. The npm installation still requires Node.js 20 or newer.
+The viewer opens through Pixel and its Electron runtime inside the terminal. Requires macOS 14 or newer. The npm installation requires Node.js 22 or newer.
 
 ### Improvements
 
@@ -19,7 +19,6 @@ The viewer now opens in [RexWeb](https://github.com/acoyfellow/rexweb) instead o
 
 - The inline composer replaces the previous selection toolbar and modal. Local note creation and the source/message preview were removed from the composer.
 - Agents running behind generic Node.js or Python wrappers may not be detected.
-- RexWeb uses a separate window overlay; minimizing Rex may briefly leave the diff visible.
 
 ## 0.1.0
 

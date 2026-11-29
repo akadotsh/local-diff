@@ -1,6 +1,35 @@
 import * as stylex from "@stylexjs/stylex";
 
 export const styles = stylex.create({
+  quickSwitcher: {
+    width: "min(620px, calc(100vw - 32px))",
+    maxHeight: "calc(100dvh - 48px)",
+    margin: "clamp(24px, 12dvh, 120px) auto auto",
+    padding: "0",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)",
+    borderRadius: "12px",
+    backgroundColor: "var(--surface-raised)",
+    color: "var(--text)",
+    boxShadow: "var(--picker-shadow)",
+    overflow: "hidden",
+  },
+  quickInputRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    padding: "14px 16px",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--border)",
+  },
+  quickResults: {
+    maxHeight: "min(320px, 48dvh)",
+    minHeight: "0",
+    overflowY: "auto",
+    padding: "4px 8px 8px",
+  },
   appHeader: {
     flex: "none",
     minHeight: "52px",
@@ -14,8 +43,10 @@ export const styles = stylex.create({
       default: "10px 16px",
       "@media (max-width: 800px)": "8px 12px"
     },
-    background: "var(--surface)",
-    borderBottom: "1px solid var(--border)",
+    backgroundColor: "var(--surface)",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--border)",
     flexWrap: {
       default: null,
       "@media (max-width: 800px)": "wrap"
@@ -98,8 +129,8 @@ export const styles = stylex.create({
     width: "28px",
     minHeight: "28px",
     padding: "5px",
-    background: "transparent",
-    border: "0",
+    backgroundColor: "transparent",
+    borderWidth: "0",
     color: "var(--muted)"
   },
   changeTotals: {
@@ -152,9 +183,11 @@ export const styles = stylex.create({
     },
     padding: "0",
     overflow: "auto",
-    border: "1px solid var(--outline-border)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)",
     borderRadius: "10px",
-    background: "var(--surface-raised)",
+    backgroundColor: "var(--surface-raised)",
     color: "var(--text)",
     boxShadow: "0 16px 48px #0007",
     opacity: "1",
@@ -170,7 +203,9 @@ export const styles = stylex.create({
     justifyContent: "space-between",
     gap: "16px",
     padding: "17px 20px 14px",
-    borderBottom: "1px solid var(--border)"
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--border)"
   },
   settingsClose: {
     display: "grid",
@@ -198,11 +233,13 @@ export const styles = stylex.create({
       default: "14px 9px",
       "@media (max-width: 560px)": "9px 14px 0"
     },
-    borderRight: {
-      default: "1px solid var(--border)",
+    borderRightWidth: {
+      default: "1px",
       "@media (max-width: 560px)": "0"
     },
-    background: {
+    borderRightStyle: "solid",
+    borderRightColor: "var(--border)",
+    backgroundColor: {
       default: "color-mix(in srgb, var(--surface-inset) 70%, transparent)",
       "@media (max-width: 560px)": "transparent"
     }
@@ -223,9 +260,11 @@ export const styles = stylex.create({
       default: "6px 9px",
       "@media (max-width: 560px)": "5px 8px"
     },
-    border: "1px solid transparent",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "transparent",
     borderRadius: "6px",
-    background: "transparent",
+    backgroundColor: "transparent",
     color: "var(--text-secondary)",
     textAlign: "left",
     fontSize: "12px",
@@ -261,9 +300,11 @@ export const styles = stylex.create({
       default: "8px",
       "@media (max-width: 560px)": "7px"
     },
-    border: "1px solid var(--outline-border)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)",
     borderRadius: "7px",
-    background: "var(--app-bg)",
+    backgroundColor: "var(--app-bg)",
     cursor: "pointer",
     transition: {
       default: "transform 120ms var(--ease-out), border-color 120ms ease, background-color 120ms ease",
@@ -302,9 +343,11 @@ export const styles = stylex.create({
     },
     padding: "6px",
     overflow: "hidden",
-    border: "1px solid var(--border)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--border)",
     borderRadius: "5px",
-    background: "var(--preview-bg)"
+    backgroundColor: "var(--preview-bg)"
   },
   layoutPreviewRight: {
     gridTemplateAreas: "\"chrome chrome\" \"main sidebar\"",
@@ -315,7 +358,9 @@ export const styles = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: "3px",
-    borderBottom: "1px solid #ffffff10"
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: "#ffffff10"
   },
   layoutPreviewSidebar: {
     gridArea: "sidebar",
@@ -324,7 +369,7 @@ export const styles = stylex.create({
     gap: "5px",
     padding: "6px 4px",
     borderRadius: "2px",
-    background: "var(--preview-sidebar)"
+    backgroundColor: "var(--preview-sidebar)"
   },
   layoutPreviewMain: {
     gridArea: "main",
@@ -333,7 +378,7 @@ export const styles = stylex.create({
     gap: "5px",
     padding: "7px",
     borderRadius: "2px",
-    background: "var(--preview-main)"
+    backgroundColor: "var(--preview-main)"
   },
   themeChoices: {
     display: "grid",
@@ -353,9 +398,11 @@ export const styles = stylex.create({
       default: "8px",
       "@media (max-width: 560px)": "6px"
     },
-    border: "1px solid var(--outline-border)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)",
     borderRadius: "7px",
-    background: "var(--app-bg)",
+    backgroundColor: "var(--app-bg)",
     cursor: "pointer",
     transition: {
       default: "border-color 120ms ease, background-color 120ms ease, transform 120ms var(--ease-out)",
@@ -371,7 +418,9 @@ export const styles = stylex.create({
     },
     padding: "6px",
     overflow: "hidden",
-    border: "1px solid var(--border)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--border)",
     borderRadius: "4px"
   },
   themeSwatchDark: {

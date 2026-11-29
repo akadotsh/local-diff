@@ -18,7 +18,8 @@ import {
   type DiffSelection,
 } from "../shared/review";
 import "./style.css";
-import { Explorer } from "./Explorer";
+import { Explorer, type ExplorerHandle } from "./Explorer";
+import { QuickSwitcher, type QuickCommand } from "./QuickSwitcher";
 import { SidebarResize } from "./SidebarResize";
 
 const token =
@@ -42,6 +43,9 @@ function App() {
   const [sidebarMode, setSidebarMode] = useState<"changes" | "explorer">("changes");
   const [explorerHost, setExplorerHost] = useState<HTMLDivElement | null>(null);
   const [explorerOpened, setExplorerOpened] = useState(false);
+  const explorerRef = useRef<ExplorerHandle>(null);
+  const [pendingFile, setPendingFile] = useState<string>();
+  const [picker, setPicker] = useState<"files" | "commands" | null>(null);
   const [data, setData] = useState<any>();
   const [mode, setMode] = useState("all");
   const [search, setSearch] = useState("");
@@ -171,6 +175,70 @@ function App() {
     .filter((file) =>
       file.name.toLowerCase().includes(search.trim().toLowerCase()),
     );
+  function showExplorer() {
+    setExplorerOpened(true);
+    setSidebarMode("explorer");
+  }
+  function openQuickFile(path: string) {
+    const index = fileNames.indexOf(path);
+    setMobileView("diff");
+    if (index >= 0) {
+      setSidebarMode("changes");
+      setSearch("");
+      setActiveFile(path);
+      setPendingFile(path);
+    } else {
+      showExplorer();
+      setPendingFile(path);
+    }
+  }
+  useLayoutEffect(() => {
+    if (!pendingFile) return;
+    if (sidebarMode === "changes") {
+      const index = fileNames.indexOf(pendingFile);
+      document.getElementById("f" + index)?.scrollIntoView({ block: "start" });
+    } else {
+      if (!explorerRef.current) return;
+      explorerRef.current.openFile(pendingFile);
+    }
+    setPendingFile(undefined);
+  }, [pendingFile, sidebarMode, explorerHost]);
+  const commands: QuickCommand[] = [
+    { label: "Go to File", shortcut: "⌘P / Ctrl+P", run: () => setPicker("files") },
+    { label: "View: Show Changes", run: () => { setSidebarMode("changes"); setMobileView("diff"); } },
+    { label: "View: Show Explorer", run: () => { showExplorer(); setSidebarOpen(true); setMobileView("files"); } },
+    { label: "View: Toggle Sidebar", run: () => setSidebarOpen(value => !value) },
+    { label: "Settings: Open", run: () => setSidebarSettingsOpen(true) },
+    ...(["dark", "light", "system"] as const).map(theme => ({ label: `Theme: ${theme[0].toUpperCase()}${theme.slice(1)}`, run: () => setThemePreference(theme) })),
+    { label: "Layout: Move Sidebar Left", run: () => setSidebarSide("left") },
+    { label: "Layout: Move Sidebar Right", run: () => setSidebarSide("right") },
+    { label: "Density: Comfortable", run: () => setDensity("comfortable") },
+    { label: "Density: Compact", run: () => setDensity("compact") },
+    { label: "Changes: All", run: () => setMode("all") },
+    { label: "Changes: Working Tree", run: () => setMode("working") },
+    { label: "Changes: Staged", run: () => setMode("staged") },
+    ...(sidebarMode === "explorer" ? [
+      { label: "Tabs: Next File", shortcut: "Ctrl+Tab", run: () => explorerRef.current?.cycleTab(1) },
+      { label: "Tabs: Previous File", shortcut: "Ctrl+Shift+Tab", run: () => explorerRef.current?.cycleTab(-1) },
+      { label: "Tabs: Close File", run: () => explorerRef.current?.closeTab() },
+    ] : []),
+  ];
+  useEffect(() => {
+    function keydown(event: KeyboardEvent) {
+      if (event.isComposing || event.defaultPrevented || event.altKey) return;
+      if (document.querySelector("dialog[open]:not(.quick-switcher)")) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        const mode = event.shiftKey ? "commands" : "files";
+        setPicker(current => current === mode ? null : mode);
+      } else if (!picker && sidebarMode === "explorer" && event.ctrlKey && event.key === "Tab") {
+        event.preventDefault();
+        explorerRef.current?.cycleTab(event.shiftKey ? -1 : 1);
+      }
+    }
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [picker, sidebarMode]);
   const selectedAgent = targets.find(t => t.id === target)?.agent;
   const agentName = selectedAgent === "Claude" ? "Claude Code" : selectedAgent;
   const agentIcon = selectedAgent ? agentIcons[selectedAgent] : undefined;
@@ -259,6 +327,8 @@ function App() {
             Files
           </button>
         </nav>
+        <button type="button" aria-label="Go to file" title="Go to file (⌘P / Ctrl+P)" onClick={() => setPicker("files")}>Go to file</button>
+        <button type="button" aria-label="Command palette" title="Command palette (⌘⇧P / Ctrl+Shift+P)" onClick={() => setPicker("commands")}>Commands</button>
         <select
           aria-label="Change scope"
           value={mode}
@@ -570,8 +640,9 @@ function App() {
           )}
           </Virtualizer>
         </section>
-        {explorerOpened && explorerHost && <Explorer sidebar={explorerHost} token={token} active={sidebarMode === "explorer"} theme={effectiveTheme} onSelect={() => setMobileView("diff")} />}
+        {explorerOpened && explorerHost && <Explorer ref={explorerRef} sidebar={explorerHost} token={token} active={sidebarMode === "explorer"} theme={effectiveTheme} onSelect={() => setMobileView("diff")} />}
       </main>
+      {picker && <QuickSwitcher key={picker} mode={picker} token={token} changedFiles={fileNames} commands={commands} onFile={openQuickFile} onClose={() => setPicker(null)} />}
       <dialog
         ref={sidebarSettingsDialogRef}
         className={`settings-dialog ${stylex.props(styles.settingsDialog).className}`}
@@ -592,10 +663,10 @@ function App() {
         </header>
         <div className={`settings-dialog-body ${stylex.props(styles.settingsDialogBody).className}`}>
           <nav className={`settings-nav ${stylex.props(styles.settingsNav).className}`} aria-label="Settings sections">
-            <button className={`settings-nav-item selected ${stylex.props(styles.settingsNavItem).className}`} aria-current="page">
+            <span className={`settings-nav-item selected ${stylex.props(styles.settingsNavItem).className}`} aria-current="page">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg>
               Appearance
-            </button>
+            </span>
           </nav>
           <section className={`settings-content ${stylex.props(styles.settingsContent).className}`} aria-label="Appearance settings">
             <section className="appearance-setting" aria-labelledby="settings-sidebar-title">

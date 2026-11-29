@@ -11,7 +11,7 @@ A graphical Git diff viewer for your terminal, powered by [Pierre Diffs](https:/
 
 Local Diff uses the [Pixel viewer](hosts/pixel/README.md) by default to display its React interface and Pierre diff renderer through Chromium inside the terminal. Rex-specific commands handle pane layout, agent discovery, and inserting context into an agent pane.
 
-Pixel installs its own Electron runtime. Tested on macOS ARM64 in Rex; other terminals need Pixel graphics support. RexWeb is no longer required to launch Local Diff.
+Pixel installs its own Electron runtime. Tested on macOS ARM64 in Rex; other terminals need Pixel graphics support.
 
 ## Features
 
@@ -80,6 +80,10 @@ local-diff --split below
 ```
 
 The `--split` option also accepts `right` (the default), `left`, and `above`. `local-diff` is the command name. Run `local-diff --help` for all CLI options. From a coding agent's shell command input in Rex, `local-diff` works the same way when shell commands are enabled.
+
+Use **⌘P** (macOS) or **Ctrl+P** to find a repository file by name or path, including fuzzy matches. Changed files open at their diff in the current change scope; other files open in Explorer tabs. Use **↑ / ↓**, **Enter**, and **Esc** to select, open, and dismiss. The header also has buttons for the file picker and command palette.
+
+Use **⌘⇧P** or **Ctrl+Shift+P** for commands: switch views, change scope, theme, density or sidebar placement, open settings, and manage Explorer tabs. In Explorer, **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle open file tabs. These shortcuts apply while the viewer has keyboard focus; the host browser or terminal may reserve some combinations.
 
 ### Optional Rex shortcut
 

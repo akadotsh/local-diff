@@ -18,7 +18,7 @@
     "local": "npm run build -- --logLevel warn && node scripts/run-local.mjs",
     "test:local": "npm run check && npm run build && npm test",
     "build:pixel": "tsc -p hosts/pixel/tsconfig.json",
-    "test:explorer:rexweb": "npm run build && node scripts/test-explorer-ui.mjs"
+    "test:pixel:ui": "npm run build -- --logLevel warn && node scripts/test-pixel-ui.cjs"
   },
   "dependencies": {
     "@stylexjs/stylex": "^0.19.2",

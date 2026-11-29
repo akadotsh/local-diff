@@ -147,7 +147,7 @@ describe('HTTP API', () => {
       ] }), stderr: '' };
       const id = args[args.indexOf('-b') + 1];
       if (id === 'block:gone') return { status: 1, stdout: '', stderr: 'Pane closed' };
-      const name = id === 'block:agent' && agentRunning ? 'codex' : id === 'block:browser' ? 'rexweb-pane' : 'zsh';
+      const name = id === 'block:agent' && agentRunning ? 'codex' : id === 'block:browser' ? 'electron' : 'zsh';
       return { status: 0, stdout: JSON.stringify({ foreground: { name, cwd: '/work/project' } }), stderr: '' };
     };
     try {

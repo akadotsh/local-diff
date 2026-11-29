@@ -1,6 +1,6 @@
 import * as stylex from "@stylexjs/stylex";
 import { styles } from "./styles";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { createPortal } from "react-dom";
@@ -18,7 +18,8 @@ const fileOptions = (theme: "dark" | "light", onPostRender: (node: HTMLElement) 
   onPostRender,
   unsafeCSS: `:host { --diffs-bg: ${editorBackground(theme)}; } [data-code] { scrollbar-width: none; } [data-code]::-webkit-scrollbar { display: none; }`,
 });
-export function Explorer({ sidebar, token, active, theme, onSelect }: { sidebar: HTMLElement; token: string; active: boolean; theme: "dark" | "light"; onSelect: () => void }) {
+export type ExplorerHandle = { openFile: (path: string) => void; cycleTab: (direction: number) => void; closeTab: () => void };
+export const Explorer = forwardRef<ExplorerHandle, { sidebar: HTMLElement; token: string; active: boolean; theme: "dark" | "light"; onSelect: () => void }>(function Explorer({ sidebar, token, active, theme, onSelect }, ref) {
   const [listing, setListing] = useState<Listing>();
   const [error, setError] = useState("");
   const [tabState, setTabState] = useState<{ open: string[]; active?: string }>({ open: [] });
@@ -83,6 +84,13 @@ export function Explorer({ sidebar, token, active, theme, onSelect }: { sidebar:
       onSelect();
     }
   }
+  useImperativeHandle(ref, () => ({
+    openFile,
+    cycleTab(direction) {
+      if (tabs.length) openFile(tabs[(tabs.indexOf(selected ?? "") + direction + tabs.length) % tabs.length]);
+    },
+    closeTab() { if (selected) closeFile(selected); },
+  }));
   useEffect(() => {
     activeTabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [selected]);
@@ -238,4 +246,4 @@ export function Explorer({ sidebar, token, active, theme, onSelect }: { sidebar:
       </div>
     </section>
   </>;
-}
+});
