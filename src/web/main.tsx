@@ -1,6 +1,9 @@
 import * as stylex from "@stylexjs/stylex";
 import { styles } from "./styles";
 import React, {
+  Suspense,
+  lazy,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -13,18 +16,23 @@ import { PatchDiff, Virtualizer } from "@pierre/diffs/react";
 import { activeArticle } from "./activeArticle";
 import { DEFAULT_VIRTUAL_FILE_METRICS, parsePatchFiles, type DiffLineAnnotation } from "@pierre/diffs";
 import {
+  patchFileName,
   reviewMessage,
   selectionContext,
   type DiffSelection,
 } from "../shared/review";
 import "./style.css";
-import { Explorer, type ExplorerHandle } from "./Explorer";
-import { QuickSwitcher, type QuickCommand } from "./QuickSwitcher";
+import type { ExplorerHandle } from "./Explorer";
+import type { QuickCommand } from "./QuickSwitcher";
 import { SidebarResize } from "./SidebarResize";
+
+const Explorer = lazy(() => import("./Explorer").then(m => ({ default: m.Explorer })));
+const QuickSwitcher = lazy(() => import("./QuickSwitcher").then(m => ({ default: m.QuickSwitcher })));
 
 const token =
   document.querySelector<HTMLMetaElement>('meta[name="review-token"]')
     ?.content || "";
+const authHeaders = { "x-review-token": token };
 const agentIcons: Record<string, string> = {
   Codex: new URL("./assets/codex.svg", import.meta.url).href,
   Claude: new URL("./assets/claude.svg", import.meta.url).href,
@@ -38,6 +46,253 @@ type Selection = {
 };
 type ThemePreference = "system" | "light" | "dark";
 type ThemeMode = Exclude<ThemePreference, "system">;
+
+function DiffInlineComposer({
+  repoRoot,
+  context,
+  onCopy,
+  onStatus,
+  onClose,
+}: {
+  repoRoot: string;
+  context: ReturnType<typeof selectionContext>;
+  onCopy: (text: string) => void;
+  onStatus: (status: string) => void;
+  onClose: () => void;
+}) {
+  const [question, setQuestion] = useState("");
+  const [targets, setTargets] = useState<{ id: string; label: string; agent: string }[]>([]);
+  const [target, setTarget] = useState(() => localStorage.getItem("rex-review-agent") || "");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setTargets([]);
+    fetch("/api/targets", { signal: controller.signal, headers: authHeaders })
+      .then(async r => {
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || "Could not find agent panes");
+        return data;
+      })
+      .then(d => {
+        setTargets(d.blocks);
+        setTarget(current => d.blocks.some((block: { id: string }) => block.id === current) ? current : "");
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) {
+          setTarget("");
+          onStatus(String(error));
+        }
+      });
+    return () => controller.abort();
+  }, [context, onStatus]);
+
+  const selectedAgent = targets.find(t => t.id === target)?.agent;
+  const agentName = selectedAgent === "Claude" ? "Claude Code" : selectedAgent;
+  const agentIcon = selectedAgent ? agentIcons[selectedAgent] : undefined;
+  const buildMessage = () => reviewMessage(repoRoot, context, question);
+
+  async function send() {
+    if (!targets.some(t => t.id === target)) return;
+    onStatus("Sending…");
+    try {
+      const r = await fetch("/api/send", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-review-token": token,
+        },
+        body: JSON.stringify({ blockId: target, message: buildMessage() }),
+      });
+      const result = await r.json();
+      if (!r.ok) throw new Error(result.error || "Delivery failed");
+      localStorage.setItem("rex-review-agent", target);
+      onStatus("Inserted into selected pane. It was not submitted.");
+      onClose();
+    } catch (e) {
+      onStatus(`Delivery failed: ${String(e)}`);
+    }
+  }
+
+  return (
+    <div
+      className={`inline-composer ${stylex.props(styles.inlineComposer).className}`}
+      role="region"
+      aria-label="Ask Agent about selected lines"
+      onKeyDown={e => {
+        if (e.key === "Escape") onClose();
+      }}
+    >
+      <div className={`composer-heading ${stylex.props(styles.composerHeading).className}`}>
+        <div className={`composer-title ${stylex.props(styles.composerTitle).className}`}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 7 4 4-4 4m8 0h6" /></svg>
+          <strong>Ask Agent</strong>
+          <span className={`composer-line-badge ${stylex.props(styles.composerLineBadge).className}`}>
+            L{context.start}
+            {context.end !== context.start ? `–${context.end}` : ""} · {context.side}
+          </span>
+        </div>
+        <button
+          type="button"
+          className={`composer-close ${stylex.props(styles.composerClose).className}`}
+          aria-label="Close composer"
+          onClick={onClose}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+        </button>
+      </div>
+      <textarea
+        aria-label="Question for agent"
+        value={question}
+        onChange={e => setQuestion(e.target.value)}
+        placeholder="Ask about these lines…"
+        rows={3}
+      />
+      <div className={`composer-actions ${stylex.props(styles.composerActions).className}`}>
+        {targets.length > 0 && (
+          <div className={`composer-destination ${stylex.props(styles.composerDestination).className}`}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3m6 0h4" /></svg>
+            <select
+              aria-label="Target Rex pane"
+              title={targets.find(t => t.id === target)?.label || "Choose an agent pane"}
+              value={target}
+              onChange={e => setTarget(e.target.value)}
+            >
+              <option value="">Choose agent pane…</option>
+              {targets.map(t => (
+                <option key={t.id} value={t.id}>
+                  {t.agent} · {t.id.slice(-6)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} onClick={() => onCopy(buildMessage())}>
+          Copy for agent
+        </button>
+        {targets.length > 0 && (
+          <button
+            className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`}
+            disabled={!targets.some(t => t.id === target)}
+            onClick={() => void send()}
+          >
+            {agentIcon && <img className={`agent-icon ${stylex.props(styles.agentIcon).className}`} src={agentIcon} alt="" width="16" height="16" />}
+            {agentName ? `Ask ${agentName}` : "Ask Agent"}
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10" /></svg>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const FileDiffArticle = memo(function FileDiffArticle({
+  index,
+  fileName,
+  patch,
+  isViewed,
+  density,
+  effectiveTheme,
+  diffMetrics,
+  diffStyle,
+  selectedRange,
+  selectedContext,
+  repoRoot,
+  onUnview,
+  onSelectRange,
+  onClearSelection,
+  onCopy,
+  onStatus,
+}: {
+  index: number;
+  fileName: string;
+  patch: string;
+  isViewed: boolean;
+  density: "comfortable" | "compact";
+  effectiveTheme: ThemeMode;
+  diffMetrics: typeof DEFAULT_VIRTUAL_FILE_METRICS;
+  diffStyle: React.CSSProperties;
+  selectedRange: DiffSelection | null;
+  selectedContext?: ReturnType<typeof selectionContext>;
+  repoRoot: string;
+  onUnview: (name: string) => void;
+  onSelectRange: (range: DiffSelection | null, patch: string) => void;
+  onClearSelection: () => void;
+  onCopy: (text: string) => void;
+  onStatus: (status: string) => void;
+}) {
+  const options = useMemo(() => ({
+    unsafeCSS: `:host { --diffs-bg: ${effectiveTheme === "light" ? "#ffffff" : "#19191b"}; }`,
+    theme: effectiveTheme === "light" ? "pierre-light" : "pierre-dark",
+    themeType: effectiveTheme,
+    diffStyle: "unified" as const,
+    overflow: "wrap" as const,
+    expandUnchanged: false,
+    collapsedContextThreshold: 2,
+    enableLineSelection: true,
+    onLineSelectionEnd: (range: DiffSelection | null) => onSelectRange(range, patch),
+  }), [effectiveTheme, onSelectRange, patch]);
+
+  const annotations = useMemo<DiffLineAnnotation[]>(() => selectedRange ? [{
+    side: selectedRange.endSide ?? selectedRange.side ?? "additions",
+    lineNumber: selectedRange.end,
+  }] : NO_ANNOTATIONS, [selectedRange]);
+
+  const renderAnnotation = useCallback(() => (
+    selectedContext ? (
+      <DiffInlineComposer
+        repoRoot={repoRoot}
+        context={selectedContext}
+        onCopy={onCopy}
+        onStatus={onStatus}
+        onClose={onClearSelection}
+      />
+    ) : null
+  ), [selectedContext, repoRoot, onCopy, onStatus, onClearSelection]);
+
+  const renderHeaderFilenameSuffix = useCallback(() => (
+    <button
+      type="button"
+      className={`copy-filename ${stylex.props(styles.copyFilename).className}`}
+      aria-label={`Copy file path: ${fileName}`}
+      title="Copy file path"
+      onClick={e => {
+        e.stopPropagation();
+        onCopy(fileName);
+      }}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="8" y="8" width="12" height="12" rx="2" />
+        <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+      </svg>
+    </button>
+  ), [fileName, onCopy]);
+
+  return (
+    <article id={"f" + index} data-file={fileName}>
+      {isViewed ? (
+        <button
+          className={`collapsed-diff ${stylex.props(styles.collapsedDiff).className}`}
+          onClick={() => onUnview(fileName)}
+        >
+          ✓ Viewed · Show diff
+        </button>
+      ) : (
+        <PatchDiff
+          // Row metrics are read only when the renderer mounts.
+          key={density}
+          patch={patch}
+          selectedLines={selectedRange}
+          lineAnnotations={annotations}
+          renderAnnotation={renderAnnotation}
+          renderHeaderFilenameSuffix={renderHeaderFilenameSuffix}
+          style={diffStyle}
+          options={options}
+          metrics={diffMetrics}
+        />
+      )}
+    </article>
+  );
+});
 
 function App() {
   const [sidebarMode, setSidebarMode] = useState<"changes" | "explorer">("changes");
@@ -53,12 +308,9 @@ function App() {
   const [viewed, setViewed] = useState<Set<string>>(() => new Set());
   const [comments, setComments] = useState<any[]>([]);
   const [selection, setSelection] = useState<Selection>();
-  const [question, setQuestion] = useState("");
-  const [targets, setTargets] = useState<{ id: string; label: string; agent: string }[]>([]);
-  const [target, setTarget] = useState(
-    localStorage.getItem("rex-review-agent") || "",
-  );
+  const [repoRevision, setRepoRevision] = useState(0);
   const [status, setStatus] = useState("");
+  const [copyFallback, setCopyFallback] = useState("");
   const [mobileView, setMobileView] = useState<"diff" | "files">("diff");
   const [density, setDensity] = useState<"comfortable" | "compact">(
     () =>
@@ -123,58 +375,44 @@ function App() {
     if (sidebarSettingsOpen && dialog && !dialog.open) dialog.showModal();
     else if (!sidebarSettingsOpen && dialog?.open) dialog.close();
   }, [sidebarSettingsOpen]);
-  const load = () =>
-    fetch("/api/diff?mode=" + mode)
+  const load = useCallback(() =>
+    fetch("/api/diff?mode=" + mode, { headers: authHeaders })
       .then((r) => r.json())
-      .then(setData);
+      .then(setData), [mode]);
   useEffect(() => {
-    load();
-    fetch("/api/reviews")
+    void load();
+    void fetch("/api/reviews", { headers: authHeaders })
       .then((r) => r.json())
       .then(setComments);
-    const e = new EventSource("/events");
-    e.onmessage = load;
+    const e = new EventSource("/events?token=" + encodeURIComponent(token));
+    e.onmessage = () => {
+      void load();
+      setRepoRevision(value => value + 1);
+    };
     return () => e.close();
-  }, [mode]);
-  useEffect(() => {
-    if (!selection) return;
-    const controller = new AbortController();
-    setTargets([]);
-    fetch("/api/targets", { signal: controller.signal })
-      .then(async r => { const data = await r.json(); if (!r.ok) throw new Error(data.error || "Could not find agent panes"); return data; })
-      .then(d => {
-        setTargets(d.blocks);
-        setTarget(current => d.blocks.some((block: { id: string }) => block.id === current) ? current : "");
-      })
-      .catch(error => { if (!controller.signal.aborted) { setTarget(""); setStatus(String(error)); } });
-    return () => controller.abort();
-  }, [selection]);
-  const files: string[] = useMemo(() => {
+  }, [load]);
+  const { files, fileNames, totals } = useMemo(() => {
     const patch = data?.patch || "";
-    return patch
+    const splitFiles: string[] = patch
       .split(/(?=^diff --git )/m)
       .filter((f: string) => f.startsWith("diff --git "));
-  }, [data]);
-  const totals = useMemo(() => {
-    let added = 0,
-      deleted = 0;
-    for (const file of parsePatchFiles(data?.patch || "").flatMap(
-      (p) => p.files,
-    ))
+    const names = splitFiles.map(raw => patchFileName(raw));
+    let added = 0;
+    let deleted = 0;
+    for (const file of parsePatchFiles(patch).flatMap(p => p.files)) {
       for (const hunk of file.hunks) {
         added += hunk.additionLines;
         deleted += hunk.deletionLines;
       }
-    return { added, deleted };
+    }
+    return { files: splitFiles, fileNames: names, totals: { added, deleted } };
   }, [data]);
-  const fileNames = files.map(
-    (patch) => patch.match(/^diff --git .* b\/(.*)$/m)?.[1] || "",
-  );
-  const visibleFiles = fileNames
-    .map((name, index) => ({ index, name }))
-    .filter((file) =>
-      file.name.toLowerCase().includes(search.trim().toLowerCase()),
-    );
+  const visibleFiles = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return fileNames
+      .map((name, index) => ({ index, name }))
+      .filter(file => !query || file.name.toLowerCase().includes(query));
+  }, [fileNames, search]);
   function showExplorer() {
     setExplorerOpened(true);
     setSidebarMode("explorer");
@@ -193,16 +431,12 @@ function App() {
     }
   }
   useLayoutEffect(() => {
-    if (!pendingFile) return;
-    if (sidebarMode === "changes") {
-      const index = fileNames.indexOf(pendingFile);
-      document.getElementById("f" + index)?.scrollIntoView({ block: "start" });
-    } else {
-      if (!explorerRef.current) return;
-      explorerRef.current.openFile(pendingFile);
-    }
+    if (!pendingFile || sidebarMode !== "changes") return;
+    const index = fileNames.indexOf(pendingFile);
+    document.getElementById("f" + index)?.scrollIntoView({ block: "start" });
     setPendingFile(undefined);
-  }, [pendingFile, sidebarMode, explorerHost]);
+  }, [pendingFile, sidebarMode, fileNames]);
+  const clearPendingFile = useCallback(() => setPendingFile(undefined), []);
   const commands: QuickCommand[] = [
     { label: "Go to File", shortcut: "⌘P / Ctrl+P", run: () => setPicker("files") },
     { label: "View: Show Changes", run: () => { setSidebarMode("changes"); setMobileView("diff"); } },
@@ -239,20 +473,16 @@ function App() {
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, [picker, sidebarMode]);
-  const selectedAgent = targets.find(t => t.id === target)?.agent;
-  const agentName = selectedAgent === "Claude" ? "Claude Code" : selectedAgent;
-  const agentIcon = selectedAgent ? agentIcons[selectedAgent] : undefined;
-  const context = selection?.context;
-  const message = () =>
-    context && reviewMessage(data?.root || "", context, question);
-  async function copy(text: string) {
+  const copy = useCallback(async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
+      setCopyFallback("");
       setStatus("Copied to clipboard.");
     } catch {
-      setStatus("Clipboard unavailable. Select and copy the message below.");
+      setCopyFallback(text);
+      setStatus("Clipboard unavailable. Select and copy the context below.");
     }
-  }
+  }, []);
   const choose = useCallback((range: DiffSelection | null, patch: string) => {
     if (!range) {
       setSelection(undefined);
@@ -260,47 +490,24 @@ function App() {
     }
     setSelection({ patch, range, context: selectionContext(patch, range) });
   }, []);
-  const annotations = useMemo<DiffLineAnnotation[]>(() => selection ? [{
-    side: selection.range.endSide ?? selection.range.side ?? "additions",
-    lineNumber: selection.range.end,
-  }] : NO_ANNOTATIONS, [selection]);
-  const diffOptions = useMemo(() => files.map(patch => ({
-    unsafeCSS: `:host { --diffs-bg: ${effectiveTheme === "light" ? "#ffffff" : "#19191b"}; }`,
-    theme: effectiveTheme === "light" ? "pierre-light" : "pierre-dark",
-    themeType: effectiveTheme,
-    diffStyle: "unified" as const,
-    overflow: "wrap" as const,
-    expandUnchanged: false,
-    collapsedContextThreshold: 2,
-    enableLineSelection: true,
-    onLineSelectionEnd: (range: DiffSelection | null) => choose(range, patch),
-  })), [files, choose, effectiveTheme]);
+  const clearSelection = useCallback(() => setSelection(undefined), []);
+  const unviewFile = useCallback((name: string) => {
+    setViewed(current => {
+      const next = new Set(current);
+      next.delete(name);
+      return next;
+    });
+  }, []);
   const diffMetrics = useMemo(() => ({
     ...DEFAULT_VIRTUAL_FILE_METRICS,
     hunkLineCount: 25,
     lineHeight: density === "comfortable" ? 22 : 19,
   }), [density]);
-  async function send() {
-    if (!selection || !targets.some(t => t.id === target)) return;
-    setStatus("Sending…");
-    try {
-      const r = await fetch("/api/send", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-review-token": token,
-        },
-        body: JSON.stringify({ blockId: target, message: message() }),
-      });
-      const result = await r.json();
-      if (!r.ok) throw new Error(result.error || "Delivery failed");
-      localStorage.setItem("rex-review-agent", target);
-      setStatus("Inserted into selected pane. It was not submitted.");
-      setSelection(undefined);
-    } catch (e) {
-      setStatus(`Delivery failed: ${String(e)}`);
-    }
-  }
+  const diffStyle = useMemo(() => ({
+    "--diffs-font-size": density === "comfortable" ? "14px" : "12px",
+    "--diffs-line-height": `${diffMetrics.lineHeight}px`,
+  } as React.CSSProperties), [density, diffMetrics.lineHeight]);
+  const showDiffMobile = useCallback(() => setMobileView("diff"), []);
   return (
     <>
       <header className={`app-header ${stylex.props(styles.appHeader).className} ${sidebarMode === "explorer" ? "explorer-mode" : ""}`}>
@@ -485,132 +692,25 @@ function App() {
           </details>
           {files.length ? (
             files.map((f, i) => (
-              <article id={"f" + i} data-file={fileNames[i]} key={i}>
-                {viewed.has(fileNames[i]) ? (
-                  <button
-                    className={`collapsed-diff ${stylex.props(styles.collapsedDiff).className}`}
-                    onClick={() =>
-                      setViewed((current) => {
-                        const next = new Set(current);
-                        next.delete(fileNames[i]);
-                        return next;
-                      })
-                    }
-                  >
-                    ✓ Viewed · Show diff
-                  </button>
-                ) : (
-                  <PatchDiff
-                    // Row metrics are read only when the renderer mounts.
-                    key={density}
-                    patch={f}
-                    selectedLines={
-                      selection?.patch === f ? selection.range : null
-                    }
-                    lineAnnotations={selection?.patch === f ? annotations : NO_ANNOTATIONS}
-                    renderAnnotation={() => (
-                      <div
-                        className={`inline-composer ${stylex.props(styles.inlineComposer).className}`}
-                        role="region"
-                        aria-label="Ask Agent about selected lines"
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") {
-                            setSelection(undefined);
-                          }
-                        }}
-                      >
-                        <div className={`composer-heading ${stylex.props(styles.composerHeading).className}`}>
-                          <div className={`composer-title ${stylex.props(styles.composerTitle).className}`}>
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 7 4 4-4 4m8 0h6" /></svg>
-                            <strong>Ask Agent</strong>
-                            <span className={`composer-line-badge ${stylex.props(styles.composerLineBadge).className}`}>
-                              L{context?.start}
-                              {context?.end !== context?.start
-                                ? `–${context?.end}`
-                                : ""}{" "}
-                              · {context?.side}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className={`composer-close ${stylex.props(styles.composerClose).className}`}
-                            aria-label="Close composer"
-                            onClick={() => {
-                              setSelection(undefined);
-                            }}
-                          >
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
-                          </button>
-                        </div>
-                        <textarea
-                          aria-label="Question for agent"
-                          value={question}
-                          onChange={(e) => setQuestion(e.target.value)}
-                          placeholder="Ask about these lines…"
-                          rows={3}
-                        />
-                        <div className={`composer-actions ${stylex.props(styles.composerActions).className}`}>
-                          <div className={`composer-destination ${stylex.props(styles.composerDestination).className}`}>
-                          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
-                          <select
-                            aria-label="Target Rex pane"
-                            title={targets.find(t => t.id === target)?.label || "Choose an agent pane"}
-                            value={target}
-                            onChange={(e) => {
-                              setTarget(e.target.value);
-                            }}
-                          >
-                            <option value="">{targets.length ? "Choose agent pane…" : "No recognized agent panes"}</option>
-                            {targets.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.agent} · {t.id.slice(-6)}
-                              </option>
-                            ))}
-                          </select>
-                          </div>
-                          <button
-                            className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`}
-                            disabled={!targets.some(t => t.id === target)}
-                            onClick={send}
-                          >
-                            {agentIcon && <img className={`agent-icon ${stylex.props(styles.agentIcon).className}`} src={agentIcon} alt="" width="16" height="16" />}
-                            {agentName ? `Ask ${agentName}` : "Ask Agent"}
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
-                          </button>
-                        </div>
-
-
-                      </div>
-                    )}
-                    renderHeaderFilenameSuffix={() => (
-                      <button
-                        type="button"
-                        className={`copy-filename ${stylex.props(styles.copyFilename).className}`}
-                        aria-label={`Copy file path: ${fileNames[i]}`}
-                        title="Copy file path"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void copy(fileNames[i]);
-                        }}
-                      >
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <rect x="8" y="8" width="12" height="12" rx="2" />
-                          <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
-                        </svg>
-                      </button>
-                    )}
-                    style={
-                      {
-                        "--diffs-font-size":
-                          density === "comfortable" ? "14px" : "12px",
-                        "--diffs-line-height": `${diffMetrics.lineHeight}px`,
-                      } as React.CSSProperties
-                    }
-                    options={diffOptions[i]}
-                    metrics={diffMetrics}
-                  />
-                )}
-              </article>
+              <FileDiffArticle
+                key={fileNames[i] || i}
+                index={i}
+                fileName={fileNames[i]}
+                patch={f}
+                isViewed={viewed.has(fileNames[i])}
+                density={density}
+                effectiveTheme={effectiveTheme}
+                diffMetrics={diffMetrics}
+                diffStyle={diffStyle}
+                selectedRange={selection?.patch === f ? selection.range : null}
+                selectedContext={selection?.patch === f ? selection.context : undefined}
+                repoRoot={data?.root || ""}
+                onUnview={unviewFile}
+                onSelectRange={choose}
+                onClearSelection={clearSelection}
+                onCopy={copy}
+                onStatus={setStatus}
+              />
             ))
           ) : (
             <div className={`empty-state ${stylex.props(styles.emptyState).className}`}>
@@ -640,9 +740,27 @@ function App() {
           )}
           </Virtualizer>
         </section>
-        {explorerOpened && explorerHost && <Explorer ref={explorerRef} sidebar={explorerHost} token={token} active={sidebarMode === "explorer"} theme={effectiveTheme} onSelect={() => setMobileView("diff")} />}
+        {explorerOpened && explorerHost && (
+          <Suspense fallback={null}>
+            <Explorer
+              ref={explorerRef}
+              sidebar={explorerHost}
+              token={token}
+              active={sidebarMode === "explorer"}
+              theme={effectiveTheme}
+              repoRevision={repoRevision}
+              pendingFile={sidebarMode === "explorer" ? pendingFile : undefined}
+              onPendingFileHandled={clearPendingFile}
+              onSelect={showDiffMobile}
+            />
+          </Suspense>
+        )}
       </main>
-      {picker && <QuickSwitcher key={picker} mode={picker} token={token} changedFiles={fileNames} commands={commands} onFile={openQuickFile} onClose={() => setPicker(null)} />}
+      {picker && (
+        <Suspense fallback={null}>
+          <QuickSwitcher key={picker} mode={picker} token={token} changedFiles={fileNames} commands={commands} onFile={openQuickFile} onClose={() => setPicker(null)} />
+        </Suspense>
+      )}
       <dialog
         ref={sidebarSettingsDialogRef}
         className={`settings-dialog ${stylex.props(styles.settingsDialog).className}`}
@@ -723,6 +841,7 @@ function App() {
       {status && (
         <div className={`status ${stylex.props(styles.status).className}`} role="status">
           {status}
+          {copyFallback && <textarea aria-label="Context to copy" readOnly value={copyFallback} rows={6} onFocus={event => event.currentTarget.select()} />}
         </div>
       )}
     </>

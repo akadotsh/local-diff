@@ -103,14 +103,43 @@ describe('Git integration', () => {
     assert.match(patch, /large\.ts/);
     assert.match(patch, /export const line4999 = 4999;/);
   });
+  test('untracked patches preserve quoted filenames and missing final newlines', async () => {
+    await writeFile(join(root, 'bell\x07.ts'), 'no final newline');
+    await writeFile(join(root, 'café\n.ts'), 'with final newline\n');
+    const patch = (await getSnapshot(root)).patch;
+    const checked = spawnSync('git', ['apply', '--check', '--reverse', '-'], { cwd: root, input: patch, encoding: 'utf8' });
+    assert.equal(checked.status, 0, checked.stderr);
+  });
+  test('includes untracked files even when repository root is passed through a symlink', async () => {
+    const aliasDir = await mkdtemp(join(tmpdir(), 'local-diff-alias-'));
+    try {
+      const aliasRoot = join(aliasDir, 'repo-link');
+      await symlink(root, aliasRoot);
+      await writeFile(join(root, 'untracked.ts'), 'export const ok = true;\n');
+      const snapshot = await getSnapshot(aliasRoot);
+      assert.match(snapshot.patch, /untracked\.ts/);
+      assert.match(snapshot.patch, /\+export const ok = true;/);
+    } finally {
+      await rm(aliasDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('HTTP API', () => {
-  test('reports the Rex session associated with a viewer server', async () => {
+  const authHeaders = { 'x-review-token': 'test-token' };
+  test('reports the Rex session associated with a viewer server and enforces loopback host and token checks', async () => {
     const previous = process.env.REX_SESSION;
     process.env.REX_SESSION = 'session:viewer';
     try {
-      const response = await createApp(root, 'test-token')(new Request('http://localhost/api/diff'));
+      const app = createApp(root, 'test-token');
+      const status = await app(new Request('http://localhost/api/status'));
+      assert.equal(status.status, 200);
+      assert.deepEqual(await status.json(), { app: 'local-diff', root, session: 'session:viewer' });
+      assert.equal((await app(new Request('http://evil.example/api/status'))).status, 403);
+      assert.equal((await app(new Request('http://evil.example/api/diff', { headers: authHeaders }))).status, 403);
+      assert.equal((await app(new Request('http://localhost/api/diff'))).status, 403);
+      assert.equal((await app(new Request('http://localhost/events'))).status, 403);
+      const response = await app(new Request('http://localhost/api/diff', { headers: authHeaders }));
       assert.equal((await response.json() as { session: string }).session, 'session:viewer');
     } finally {
       if (previous === undefined) delete process.env.REX_SESSION;
@@ -120,15 +149,16 @@ describe('HTTP API', () => {
 
   test('serves diffs, validates review writes, persists reviews, and handles errors', async () => {
     const app = createApp(root, 'test-token', join(root, 'reviews.json'));
-    const get = await app(new Request('http://localhost/api/diff'));
+    const get = await app(new Request('http://localhost/api/diff', { headers: authHeaders }));
     assert.equal(get.status, 200);
     assert.equal((await get.json() as { root: string }).root, root);
-    assert.equal((await app(new Request('http://localhost/api/diff?mode=nope'))).status, 400);
+    assert.equal((await app(new Request('http://localhost/api/diff?mode=nope', { headers: authHeaders }))).status, 400);
+    assert.equal((await app(new Request('http://localhost/api/reviews'))).status, 403);
     assert.equal((await app(new Request('http://localhost/api/reviews', { method: 'POST', body: '[]' }))).status, 403);
-    assert.equal((await app(new Request('http://localhost/api/reviews', { method: 'POST', headers: { 'x-review-token': 'test-token' }, body: '{}' }))).status, 400);
-    const saved = await app(new Request('http://localhost/api/reviews', { method: 'POST', headers: { 'x-review-token': 'test-token' }, body: '[{"body":"note"}]' }));
+    assert.equal((await app(new Request('http://localhost/api/reviews', { method: 'POST', headers: authHeaders, body: '{}' }))).status, 400);
+    const saved = await app(new Request('http://localhost/api/reviews', { method: 'POST', headers: authHeaders, body: '[{"body":"note"}]' }));
     assert.equal(saved.status, 200);
-    assert.deepEqual(await (await app(new Request('http://localhost/api/reviews'))).json(), [{ body: 'note' }]);
+    assert.deepEqual(await (await app(new Request('http://localhost/api/reviews', { headers: authHeaders }))).json(), [{ body: 'note' }]);
     assert.equal((await app(new Request('http://localhost/missing'))).status, 404);
   });
   test('lists only foreground coding agents and rechecks before inserting text', async () => {
@@ -152,7 +182,7 @@ describe('HTTP API', () => {
     };
     try {
       const app = createApp(root, 'test-token', join(root, 'review.json'), new Set(), fake);
-      const targets = await app(new Request('http://localhost/api/targets'));
+      const targets = await app(new Request('http://localhost/api/targets', { headers: authHeaders }));
       assert.deepEqual(await targets.json(), { blocks: [{ id: 'block:agent', agent: 'Codex', label: 'Codex · project' }] });
       const message = 'Review this line\nDo not submit it';
       const sent = await app(new Request('http://localhost/api/send', { method: 'POST', headers: { 'x-review-token': 'test-token', 'content-type': 'application/json' }, body: JSON.stringify({ blockId: 'block:agent', message }) }));
@@ -164,18 +194,25 @@ describe('HTTP API', () => {
       const exited = await app(new Request('http://localhost/api/send', { method: 'POST', headers: { 'x-review-token': 'test-token', 'content-type': 'application/json' }, body: JSON.stringify({ blockId: 'block:agent', message }) }));
       assert.equal(exited.status, 403);
       assert.equal(calls.filter(args => args[0] === 'send').length, 1);
-      assert.deepEqual(await (await app(new Request('http://localhost/api/targets'))).json(), { blocks: [] });
+      assert.deepEqual(await (await app(new Request('http://localhost/api/targets', { headers: authHeaders }))).json(), { blocks: [] });
     } finally { if (previous === undefined) delete process.env.REX_SESSION; else process.env.REX_SESSION = previous; }
   });
   test('returns a helpful response when the frontend has not been built', async () => {
-    const app = createApp(root, 'test-token');
-    const response = await app(new Request('http://localhost/'));
-    assert.equal(response.status, 503);
-    assert.match(await response.text(), /Build the frontend first/);
+    const previous = process.env.LOCAL_DIFF_DIST_DIR;
+    process.env.LOCAL_DIFF_DIST_DIR = join(root, 'missing-dist');
+    try {
+      const app = createApp(root, 'test-token');
+      const response = await app(new Request('http://localhost/'));
+      assert.equal(response.status, 503);
+      assert.match(await response.text(), /Build the frontend first/);
+    } finally {
+      if (previous === undefined) delete process.env.LOCAL_DIFF_DIST_DIR;
+      else process.env.LOCAL_DIFF_DIST_DIR = previous;
+    }
   });
-  test('starts a local HTTP server and stops cleanly', async t => {
+  test('starts a local HTTP server, serves authenticated diffs, and stops cleanly or on idle timeout', async t => {
     let server: Awaited<ReturnType<typeof startServer>>;
-    try { server = await startServer(root, 0); }
+    try { server = await startServer(root, 0, 'test-token', 60); }
     catch (error) {
       if (['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code || '')) {
         t.skip('loopback binding is restricted in this environment');
@@ -186,10 +223,24 @@ describe('HTTP API', () => {
     try {
       const address = server.address();
       assert.ok(address && typeof address === 'object');
-      const response = await fetch(`http://127.0.0.1:${address.port}/api/diff`);
+      let response: Response;
+      try {
+        response = await fetch(`http://127.0.0.1:${address.port}/api/diff`, { headers: authHeaders });
+      } catch (error) {
+        const code = ((error as { cause?: NodeJS.ErrnoException })?.cause?.code) || (error as NodeJS.ErrnoException).code || '';
+        if (['EPERM', 'EACCES'].includes(code)) {
+          t.skip('loopback connections are restricted in this environment');
+          return;
+        }
+        throw error;
+      }
       assert.equal(response.status, 200);
       assert.equal((await response.json() as { root: string }).root, root);
-    } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+      await new Promise<void>(done => server.once('close', () => done()));
+      assert.equal(server.listening, false);
+    } finally {
+      if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
   });
 });
 

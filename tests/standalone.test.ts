@@ -22,7 +22,7 @@ test('standalone SEA runs without Node on PATH and serves packaged frontend and 
   const gitPath = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
   assert.ok(gitPath, 'Git is available for the standalone server');
   await symlink(gitPath, join(pathDir, 'git'));
-  const env = { ...process.env, PATH: pathDir, REX_SESSION: '', REX_BLOCK: '' };
+  const env = { ...process.env, HOME: sandbox, PATH: pathDir, REX_SESSION: '', REX_BLOCK: '' };
   let child: ReturnType<typeof spawn> | undefined;
   let serverOutput = '';
   let infoPath = '';
@@ -36,6 +36,9 @@ test('standalone SEA runs without Node on PATH and serves packaged frontend and 
     const help = spawnSync(executable, ['--help'], { encoding: 'utf8', env });
     assert.equal(help.status, 0, help.stderr);
     assert.match(help.stdout, /Usage: local-diff/);
+    const setup = spawnSync(executable, ['agent', 'setup', '--dry-run'], { cwd: sandbox, encoding: 'utf8', env });
+    assert.equal(setup.status, 0, setup.stderr);
+    assert.match(setup.stdout, /local-diff[/\\]SKILL.md/);
     assert.equal((spawnSync('node', ['--version'], { env }).error as NodeJS.ErrnoException | undefined)?.code, 'ENOENT');
     const pixelHelp = spawnSync(executable, ['--internal-pixel', '--help'], { encoding: 'utf8', env });
     assert.equal(pixelHelp.status, 0, pixelHelp.stderr);
@@ -73,7 +76,9 @@ test('standalone SEA runs without Node on PATH and serves packaged frontend and 
     assert.ok(info, `standalone server wrote its readiness file${serverOutput ? `: ${serverOutput}` : ''}`);
     const base = `http://127.0.0.1:${info.port}`;
     const html = await (await fetch(base, { signal: AbortSignal.timeout(5000) }).catch(error => { throw new Error(`frontend HTML request failed: ${error}`); })).text();
-    assert.match(html, /review-token/);
+    const tokenMatch = html.match(/<meta name="review-token" content="([^"]+)"/);
+    assert.ok(tokenMatch?.[1], 'HTML embeds review-token');
+    const token = tokenMatch[1];
     const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map(match => match[1]!);
     assert.ok(assets.some(path => path.endsWith('.js')) && assets.some(path => path.endsWith('.css')), 'HTML references JavaScript and CSS');
     for (const path of assets) {
@@ -81,11 +86,11 @@ test('standalone SEA runs without Node on PATH and serves packaged frontend and 
       assert.equal(assetResponse.status, 200, path);
       assert.ok((await assetResponse.text()).length > 100, path);
     }
-    const diff = await (await fetch(`${base}/api/diff`, { signal: AbortSignal.timeout(5000) }).catch(error => { throw new Error(`Git diff request failed: ${error}`); })).json() as { patch: string };
+    const diff = await (await fetch(`${base}/api/diff`, { headers: { 'x-review-token': token }, signal: AbortSignal.timeout(5000) }).catch(error => { throw new Error(`Git diff request failed: ${error}`); })).json() as { patch: string };
     assert.match(diff.patch, /changed/);
     assert.match(diff.patch, /untracked\.txt/);
 
-    const events = await fetch(`${base}/events`, { signal: AbortSignal.timeout(5000) }).catch(error => { throw new Error(`watch event request failed: ${error}`); });
+    const events = await fetch(`${base}/events?token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(5000) }).catch(error => { throw new Error(`watch event request failed: ${error}`); });
     const reader = events.body!.getReader();
     assert.match(new TextDecoder().decode((await reader.read()).value), /: connected/);
     await delay(500);

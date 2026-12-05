@@ -1,12 +1,13 @@
 import { resolve } from 'node:path';
 
-export type CliOptions = { help: boolean; cwd: string; session?: string; block?: string; split: 'right' | 'left' | 'above' | 'below' };
+export type CliOptions = { help: boolean; noOpen?: boolean; cwd: string; session?: string; block?: string; split: 'right' | 'left' | 'above' | 'below' };
 
 export function parseCliArgs(argv: string[], currentDirectory: string): CliOptions {
   const options: CliOptions = { help: false, cwd: currentDirectory, split: 'right' };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') options.help = true;
+    else if (arg === '--no-open') options.noOpen = true;
     else if (arg === '--split' || arg.startsWith('--split=')) {
       const value = arg === '--split' ? argv[++i] : arg.slice('--split='.length);
       if (!value || value.startsWith('--')) throw new Error('--split requires a value');

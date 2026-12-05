@@ -1,6 +1,6 @@
 # Pixel viewer
 
-Display Local Diff inside your terminal using Pixel's Chromium WebView. Pixel is the default host for the root dev command, local preview, and `local-diff` CLI.
+Display Local Diff inside your terminal using Pixel's Chromium WebView. Pixel hosts the root dev command, local preview, and the `local-diff` CLI inside Rex. The root dev command and local preview also run Pixel directly in other terminals. Outside Rex, the production CLI opens the browser; `--no-open` prints the URL.
 
 Requires Node.js 22 or newer, Git, and a Pixel-supported terminal. Tested on macOS ARM64 in Rex. Pixel installs its own Electron runtime.
 

@@ -1,6 +1,6 @@
 import * as stylex from "@stylexjs/stylex";
 import { styles } from "./styles";
-import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { createPortal } from "react-dom";
@@ -10,6 +10,7 @@ import { prepareFileTreeInput, type GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 
 type Listing = { paths: string[]; statuses: Record<string, string> };
+const NO_LINE_ANNOTATIONS: LineAnnotation[] = [];
 const editorBackground = (theme: "dark" | "light") => theme === "light" ? "#ffffff" : "#19191b";
 const fileOptions = (theme: "dark" | "light", onPostRender: (node: HTMLElement) => void) => ({
   theme: theme === "light" ? "pierre-light" : "pierre-dark",
@@ -18,8 +19,94 @@ const fileOptions = (theme: "dark" | "light", onPostRender: (node: HTMLElement) 
   onPostRender,
   unsafeCSS: `:host { --diffs-bg: ${editorBackground(theme)}; } [data-code] { scrollbar-width: none; } [data-code]::-webkit-scrollbar { display: none; }`,
 });
+
+function ExplorerInlineComposer({
+  selected,
+  contents,
+  selectedLines,
+  token,
+  onClose,
+}: {
+  selected: string;
+  contents: string;
+  selectedLines: SelectedLineRange;
+  token: string;
+  onClose: () => void;
+}) {
+  const [question, setQuestion] = useState("");
+  const [targets, setTargets] = useState<{ id: string; label: string; agent: string }[]>([]);
+  const [target, setTarget] = useState("");
+  const [messageStatus, setMessageStatus] = useState("");
+  const [copyFallback, setCopyFallback] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/targets", { signal: controller.signal, headers: { "x-review-token": token } })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not find agent panes");
+        return data.blocks as typeof targets;
+      })
+      .then(blocks => {
+        setTargets(blocks);
+        setTarget(current => blocks.some(block => block.id === current) ? current : "");
+      })
+      .catch(error => { if (!controller.signal.aborted) setMessageStatus(String(error.message)); });
+    return () => controller.abort();
+  }, [selectedLines, token]);
+
+  async function sendToAgent(copyOnly = false) {
+    if (!copyOnly && !target) return;
+    const code = contents.split("\n").slice(selectedLines.start - 1, selectedLines.end).join("\n");
+    const body = `Please review this selected code context.\nFile: ${selected}\nLines: ${selectedLines.start}${selectedLines.end === selectedLines.start ? "" : `–${selectedLines.end}`}\n\n\`\`\`\n${code}\n\`\`\`${question.trim() ? `\n\nQuestion: ${question.trim()}` : ""}`;
+    if (copyOnly) {
+      try { await navigator.clipboard.writeText(body); setCopyFallback(""); setMessageStatus("Copied to clipboard. Paste into your agent."); }
+      catch { setCopyFallback(body); setMessageStatus("Clipboard unavailable. Select and copy the context below."); }
+      return;
+    }
+    setMessageStatus("Sending…");
+    try {
+      const response = await fetch("/api/send", { method: "POST", headers: { "content-type": "application/json", "x-review-token": token }, body: JSON.stringify({ blockId: target, message: body }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Delivery failed");
+      setQuestion("");
+      onClose();
+    } catch (error) { setMessageStatus(String(error)); }
+  }
+
+  return (
+    <div className={`inline-composer ${stylex.props(styles.inlineComposer).className}`} role="region" aria-label="Ask Agent about selected lines">
+      <div className={`composer-heading ${stylex.props(styles.composerHeading).className}`}>
+        <strong>Ask Agent · {selectedLines.start}{selectedLines.end !== selectedLines.start ? `–${selectedLines.end}` : ""}</strong>
+        <button className={`composer-close ${stylex.props(styles.composerClose).className}`} aria-label="Close composer" onClick={onClose}>×</button>
+      </div>
+      <textarea aria-label="Question for agent" value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask about these lines…" rows={3} />
+      <div className={`composer-actions ${stylex.props(styles.composerActions).className}`}>
+        {targets.length > 0 && (
+          <select aria-label="Target Rex pane" value={target} onChange={event => setTarget(event.target.value)}>
+            <option value="">Choose agent pane…</option>
+            {targets.map(agent => <option key={agent.id} value={agent.id}>{agent.agent} · {agent.id.slice(-6)}</option>)}
+          </select>
+        )}
+        <button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} onClick={() => void sendToAgent(true)}>Copy for agent</button>
+        {targets.length > 0 && <button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} disabled={!targets.some(agent => agent.id === target)} onClick={() => void sendToAgent()}>Ask Agent</button>}
+      </div>
+      {messageStatus && <small>{messageStatus}</small>}
+      {copyFallback && <textarea aria-label="Context to copy" readOnly value={copyFallback} rows={6} onFocus={event => event.currentTarget.select()} />}
+    </div>
+  );
+}
+
 export type ExplorerHandle = { openFile: (path: string) => void; cycleTab: (direction: number) => void; closeTab: () => void };
-export const Explorer = forwardRef<ExplorerHandle, { sidebar: HTMLElement; token: string; active: boolean; theme: "dark" | "light"; onSelect: () => void }>(function Explorer({ sidebar, token, active, theme, onSelect }, ref) {
+export const Explorer = forwardRef<ExplorerHandle, {
+  sidebar: HTMLElement;
+  token: string;
+  active: boolean;
+  theme: "dark" | "light";
+  repoRevision: number;
+  pendingFile?: string;
+  onPendingFileHandled?: () => void;
+  onSelect: () => void;
+}>(function Explorer({ sidebar, token, active, theme, repoRevision, pendingFile, onPendingFileHandled, onSelect }, ref) {
   const [listing, setListing] = useState<Listing>();
   const [error, setError] = useState("");
   const [tabState, setTabState] = useState<{ open: string[]; active?: string }>({ open: [] });
@@ -28,15 +115,12 @@ export const Explorer = forwardRef<ExplorerHandle, { sidebar: HTMLElement; token
   const [previewError, setPreviewError] = useState("");
   const [revision, setRevision] = useState(0);
   const [selectedLines, setSelectedLines] = useState<SelectedLineRange | null>(null);
-  const [question, setQuestion] = useState("");
-  const [targets, setTargets] = useState<{id:string;label:string;agent:string}[]>([]);
-  const [target, setTarget] = useState("");
-  const [messageStatus, setMessageStatus] = useState("");
   const [markdownPreview, setMarkdownPreview] = useState(true);
   const [codeElement, setCodeElement] = useState<HTMLElement | null>(null);
   const [scrollWidth, setScrollWidth] = useState(0);
   const [gutterWidth, setGutterWidth] = useState(0);
   const horizontalScroll = useRef<HTMLDivElement>(null);
+  const loadedRepoRevision = useRef(-1);
   const captureCode = useCallback((node: HTMLElement) => {
     setCodeElement(node.shadowRoot?.querySelector<HTMLElement>("[data-code]") ?? null);
   }, []);
@@ -61,14 +145,16 @@ export const Explorer = forwardRef<ExplorerHandle, { sidebar: HTMLElement; token
     return () => { resize.disconnect(); mutations.disconnect(); codeElement.removeEventListener("scroll", sync); };
   }, [codeElement]);
   const activeTabRef = useRef<HTMLButtonElement>(null);
-  function openFile(path: string) {
-    setTabState(current => ({
-      open: current.open.includes(path) ? current.open : [...current.open, path],
-      active: path,
-    }));
-    if (selected !== path) setSelectedLines(null);
+  const openFile = useCallback((path: string) => {
+    setTabState(current => {
+      if (current.active !== path) setSelectedLines(null);
+      return {
+        open: current.open.includes(path) ? current.open : [...current.open, path],
+        active: path,
+      };
+    });
     onSelect();
-  }
+  }, [onSelect]);
   function closeFile(path: string) {
     setTabState(current => {
       const index = current.open.indexOf(path);
@@ -84,6 +170,11 @@ export const Explorer = forwardRef<ExplorerHandle, { sidebar: HTMLElement; token
       onSelect();
     }
   }
+  useEffect(() => {
+    if (!pendingFile) return;
+    openFile(pendingFile);
+    onPendingFileHandled?.();
+  }, [pendingFile, openFile, onPendingFileHandled]);
   useImperativeHandle(ref, () => ({
     openFile,
     cycleTab(direction) {
@@ -94,31 +185,28 @@ export const Explorer = forwardRef<ExplorerHandle, { sidebar: HTMLElement; token
   useEffect(() => {
     activeTabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [selected]);
-  const request = (url: string, signal: AbortSignal) => fetch(url, { signal, headers: { "x-review-token": token } }).then(async response => {
+  const request = useCallback((url: string, signal: AbortSignal) => fetch(url, { signal, headers: { "x-review-token": token } }).then(async response => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Could not load repository");
     return data;
-  });
+  }), [token]);
   const { model } = useFileTree({ paths: [], icons: { set: "standard", colored: false }, initialExpansion: "closed", renaming: false, dragAndDrop: false,
     onSelectionChange: paths => { const path = paths[paths.length - 1]; if (path && model.getItem(path)?.isDirectory() === false) openFile(path); },
     unsafeCSS: ":host { font-family: -apple-system, BlinkMacSystemFont, sans-serif; }",
   });
   const previousPaths = useRef("");
   useEffect(() => {
+    if (!active && listing) return;
+    if (loadedRepoRevision.current === repoRevision && listing) return;
     const controller = new AbortController();
-    let sequence = 0;
-    const load = () => {
-      const current = ++sequence;
-      void request("/api/files", controller.signal).then(data => {
-        if (current !== sequence) return;
-        setListing(data); setError(""); setRevision(value => value + 1);
-      }).catch(error => { if (!controller.signal.aborted) setError(String(error.message)); });
-    };
-    load();
-    const events = new EventSource("/events");
-    events.onmessage = load;
-    return () => { controller.abort(); events.close(); };
-  }, []);
+    void request("/api/files", controller.signal).then(data => {
+      loadedRepoRevision.current = repoRevision;
+      setListing(data);
+      setError("");
+      setRevision(value => value + 1);
+    }).catch(err => { if (!controller.signal.aborted) setError(String(err.message)); });
+    return () => controller.abort();
+  }, [active, repoRevision, listing, request]);
   useEffect(() => {
     if (!listing) return;
     const key = JSON.stringify(listing.paths);
@@ -130,7 +218,7 @@ export const Explorer = forwardRef<ExplorerHandle, { sidebar: HTMLElement; token
     const statuses: GitStatusEntry[] = Object.entries(listing.statuses).map(([path, code]) => ({ path, status: code === "??" ? "untracked" : code.includes("D") ? "deleted" : code.includes("R") ? "renamed" : code.includes("A") ? "added" : "modified" }));
     model.setGitStatus(statuses);
   }, [listing, model]);
-  const pathsKey = JSON.stringify(listing?.paths);
+  const pathsKey = useMemo(() => JSON.stringify(listing?.paths), [listing?.paths]);
   useEffect(() => {
     if (!listing) return;
     let cancelled = false;
@@ -145,36 +233,38 @@ export const Explorer = forwardRef<ExplorerHandle, { sidebar: HTMLElement; token
     setPreviewError("");
     void request("/api/file?path=" + encodeURIComponent(selected), controller.signal)
       .then(next => { if (!controller.signal.aborted) setFile(current => current?.name === next.name && current?.contents === next.contents ? current : next); })
-      .catch(error => { if (!controller.signal.aborted) { setFile(undefined); setPreviewError(error.message); } });
+      .catch(err => { if (!controller.signal.aborted) { setFile(undefined); setPreviewError(err.message); } });
     return () => controller.abort();
-  }, [selected, revision]);
+  }, [selected, revision, request]);
   const displayed = file?.name === selected ? file : undefined;
   const image = !!selected && /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(selected);
   const markdown = !!selected && /\.mdx?$/i.test(selected);
-  useEffect(() => {
-    if (!selectedLines) return;
-    const controller = new AbortController();
-    void fetch("/api/targets", {signal:controller.signal}).then(async response => {
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not find agent panes");
-      return data.blocks as typeof targets;
-    }).then(blocks => { setTargets(blocks); setTarget(current => blocks.some(block => block.id === current) ? current : ""); })
-      .catch(error => { if (!controller.signal.aborted) setMessageStatus(String(error.message)); });
-    return () => controller.abort();
-  }, [selectedLines]);
-  const annotations: LineAnnotation[] = selectedLines ? [{lineNumber:selectedLines.end}] : [];
-  async function sendToAgent() {
-    if (!selected || !displayed || !selectedLines || !target) return;
-    const code = displayed.contents.split("\n").slice(selectedLines.start - 1, selectedLines.end).join("\n");
-    const body = `Please review this selected code context.\nFile: ${selected}\nLines: ${selectedLines.start}${selectedLines.end === selectedLines.start ? "" : `–${selectedLines.end}`}\n\n\`\`\`\n${code}\n\`\`\`${question.trim() ? `\n\nQuestion: ${question.trim()}` : ""}`;
-    setMessageStatus("Sending…");
-    try {
-      const response = await fetch("/api/send", {method:"POST", headers:{"content-type":"application/json","x-review-token":token}, body:JSON.stringify({blockId:target,message:body})});
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Delivery failed");
-      setQuestion(""); setSelectedLines(null); setMessageStatus("Inserted into selected pane. It was not submitted.");
-    } catch(error) { setMessageStatus(String(error)); }
-  }
+  const sanitizedMarkdown = useMemo(
+    () => displayed && markdown && markdownPreview ? DOMPurify.sanitize(marked.parse(displayed.contents) as string) : "",
+    [displayed, markdown, markdownPreview],
+  );
+  const fileViewerOptions = useMemo(
+    () => ({ ...fileOptions(theme, captureCode), enableLineSelection: true, onLineSelectionEnd: setSelectedLines }),
+    [theme, captureCode],
+  );
+  const annotations = useMemo<LineAnnotation[]>(
+    () => selectedLines ? [{ lineNumber: selectedLines.end }] : NO_LINE_ANNOTATIONS,
+    [selectedLines],
+  );
+  const clearSelection = useCallback(() => setSelectedLines(null), []);
+  const renderAnnotation = useCallback(
+    (annotation: LineAnnotation) =>
+      selected && displayed && selectedLines && annotation.lineNumber === selectedLines.end ? (
+        <ExplorerInlineComposer
+          selected={selected}
+          contents={displayed.contents}
+          selectedLines={selectedLines}
+          token={token}
+          onClose={clearSelection}
+        />
+      ) : null,
+    [selected, displayed, selectedLines, token, clearSelection],
+  );
   return <>
     {createPortal(<div className={`explorer-sidebar ${stylex.props(styles.explorerSidebar).className}`} hidden={!active}>
       {error && <p role="alert">{error}</p>}
@@ -235,8 +325,8 @@ export const Explorer = forwardRef<ExplorerHandle, { sidebar: HTMLElement; token
         : image ? <img className={`repository-image-preview ${stylex.props(styles.repositoryImagePreview).className}`} src={"/api/file-asset?path=" + encodeURIComponent(selected) + "&token=" + encodeURIComponent(token)} alt={selected} />
         : previewError ? <div className={`empty-state ${stylex.props(styles.emptyState).className}`} role="alert"><h1>Could not preview file</h1><p>{previewError}</p></div>
         : !displayed ? <div className={`empty-state ${stylex.props(styles.emptyState).className}`} role="status">Loading {selected}…</div>
-        : markdown && markdownPreview ? <><div className={`markdown-preview-toolbar ${stylex.props(styles.markdownPreviewToolbar).className}`}><span>{selected}</span><button onClick={() => setMarkdownPreview(false)}>Source</button></div><article className={`markdown-preview ${stylex.props(styles.markdownPreview).className}`} dangerouslySetInnerHTML={{__html:DOMPurify.sanitize(marked.parse(displayed.contents) as string)}} /></>
-        : <><div className={`source-toolbar ${stylex.props(styles.sourceToolbar).className}`}>{markdown && <button onClick={() => setMarkdownPreview(true)}>Preview</button>}</div><File file={displayed} options={{...fileOptions(theme, captureCode), enableLineSelection:true, onLineSelectionEnd:setSelectedLines}} selectedLines={selectedLines} lineAnnotations={annotations} renderAnnotation={(annotation: LineAnnotation) => annotation.lineNumber === selectedLines?.end ? <div className={`inline-composer ${stylex.props(styles.inlineComposer).className}`} role="region" aria-label="Ask Agent about selected lines"><div className={`composer-heading ${stylex.props(styles.composerHeading).className}`}><strong>Ask Agent · {selectedLines.start}{selectedLines.end !== selectedLines.start ? `–${selectedLines.end}` : ""}</strong><button className={`composer-close ${stylex.props(styles.composerClose).className}`} aria-label="Close composer" onClick={() => setSelectedLines(null)}>×</button></div><textarea aria-label="Question for agent" value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask about these lines…" rows={3}/><div className={`composer-actions ${stylex.props(styles.composerActions).className}`}><select aria-label="Target Rex pane" value={target} onChange={event => setTarget(event.target.value)}><option value="">{targets.length ? "Choose agent pane…" : "No recognized agent panes"}</option>{targets.map(agent => <option key={agent.id} value={agent.id}>{agent.agent} · {agent.id.slice(-6)}</option>)}</select><button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} disabled={!targets.some(agent => agent.id === target)} onClick={() => void sendToAgent()}>Ask Agent</button></div>{messageStatus && <small>{messageStatus}</small>}</div> : null} />{!displayed.contents && <p className="source-empty">This file is empty.</p>}</>}
+        : markdown && markdownPreview ? <><div className={`markdown-preview-toolbar ${stylex.props(styles.markdownPreviewToolbar).className}`}><span>{selected}</span><button onClick={() => setMarkdownPreview(false)}>Source</button></div><article className={`markdown-preview ${stylex.props(styles.markdownPreview).className}`} dangerouslySetInnerHTML={{ __html: sanitizedMarkdown }} /></>
+        : <><div className={`source-toolbar ${stylex.props(styles.sourceToolbar).className}`}>{markdown && <button onClick={() => setMarkdownPreview(true)}>Preview</button>}</div><File file={displayed} options={fileViewerOptions} selectedLines={selectedLines} lineAnnotations={annotations} renderAnnotation={renderAnnotation} />{!displayed.contents && <p className="source-empty">This file is empty.</p>}</>}
 
       </Virtualizer>
       <div ref={horizontalScroll} className="source-horizontal-scroll" aria-label="Scroll file horizontally" tabIndex={0}

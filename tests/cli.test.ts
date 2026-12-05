@@ -17,6 +17,7 @@ test('parses Rex cwd, session, block, and split direction arguments', () => {
   assert.equal(parseCliArgs(['--cwd', 'file://rex-host/Users/me/My%20Project'], '/tmp').cwd, '/Users/me/My Project');
   assert.equal(parseCliArgs([], '/tmp').split, 'right');
   assert.equal(parseCliArgs(['--split=above'], '/tmp').split, 'above');
+  assert.equal(parseCliArgs(['--no-open'], '/tmp').noOpen, true);
   assert.throws(() => parseCliArgs(['--split', 'diagonal'], '/tmp'), /must be right, left, above, or below/);
   assert.throws(() => parseCliArgs(['--cwd'], '/tmp'), /requires a value/);
   assert.throws(() => parseCliArgs(['--unknown'], '/tmp'), /Unknown option/);
@@ -27,7 +28,7 @@ test('compiled production CLI runs with Node.js outside the repository', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Usage: local-diff/);
   assert.match(result.stdout, /Requires Node\.js/);
-  assert.match(result.stdout, /Git, Rex, and a Pixel-supported terminal/);
+  assert.match(result.stdout, /any shell or coding agent/);
 });
 
 test('Pixel launcher resolves packaged paths independently of the working directory', () => {
@@ -38,6 +39,18 @@ test('Pixel launcher resolves packaged paths independently of the working direct
   assert.match(entry!, /hosts[/\\]pixel[/\\]dist[/\\]main\.js$/);
   assert.equal(separator, '--');
   assert.equal(argument, url);
+});
+
+test('local previews reject macOS Terminal before starting Pixel or servers', async () => {
+  for (const args of [[], ['--dev']]) {
+    const result = spawnSync(process.execPath, [resolve('scripts/run-local.mjs'), ...args], {
+      cwd: tmpdir(), encoding: 'utf8', timeout: 5000,
+      env: { ...process.env, TERM_PROGRAM: 'Apple_Terminal', PIXEL_RENDERER: '', REX_SESSION: '', REX_BLOCK: '' },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Terminal.app cannot display this viewer/);
+    assert.doesNotMatch(result.stdout + result.stderr, /listening at|pixel crashed|\x1b\[\?/);
+  }
 });
 
 test('root dev opens Pixel with hot reload when Rex only supplies a block ID', async t => {

@@ -8,9 +8,9 @@ npm run build:standalone
 npm run test:standalone
 ```
 
-The output is `dist-standalone/`: `local-diff`, frontend assets in `dist/`, the viewer in `hosts/`, and Pixel dependencies in `node_modules/` with `package.json`. Keep the directory together. Node.js, npm, pnpm, and Bun are not needed to run it. macOS 14 or newer, Git, and Rex remain external requirements. The build installs Pixel and its Electron runtime into the distribution and requires network access.
+The output is `dist-standalone/`: `local-diff`, frontend assets in `dist/`, agent instructions in `skills/`, the viewer in `hosts/`, and Pixel dependencies in `node_modules/` with `package.json`. Keep the directory together. Node.js, npm, pnpm, and Bun are not needed to run it. macOS 14 or newer and Git remain external requirements. Rex is optional: outside Rex, the CLI opens your browser, or prints the URL with `--no-open`. The build installs Pixel and its Electron runtime into the distribution and requires network access.
 
-To run it from a Git repository in Rex after building from this repository:
+To run it from a Git repository after building from this repository:
 
 ```sh
 export PATH="$PWD/dist-standalone:$PATH"
