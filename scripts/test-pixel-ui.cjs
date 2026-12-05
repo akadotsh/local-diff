@@ -37,6 +37,13 @@ async function checkViewer() {
     await expect('innerWidth > 0 && innerHeight > 0', 'nonzero Pixel viewport');
     await evaluate(`window.testKeys = []; window.addEventListener('keydown', event => window.testKeys.push({key:event.key,ctrl:event.ctrlKey,meta:event.metaKey,shift:event.shiftKey}), true)`);
     const identity = JSON.parse(await fs.readFile(join(scratch, 'pane.json'), 'utf8'));
+    for (const [columns, rows, cell_width_px, cell_height_px] of [[120, 40, 8, 16], [60, 20, 16, 32]]) {
+      await run('rex', ['block', 'call', '-s', identity.session, '-b', identity.block, 'resize', JSON.stringify({ columns, rows, cell_width_px, cell_height_px })]);
+      await new Promise(resolve => setTimeout(resolve, 500));
+      assert.equal(page.getZoomFactor(), 1, 'terminal cell resizing must not magnify the viewer');
+    }
+    await fs.writeFile(join(scratch, 'pixel-scale.png'), (await page.capturePage()).toPNG());
+    passed.push('stable page zoom across terminal cell sizes');
     const key = async (...keys) => {
       await run('rex', ['send-key', '-s', identity.session, '-b', identity.block, ...keys]);
     };

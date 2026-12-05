@@ -19,6 +19,10 @@ let page: WebViewHandle | undefined;
 let viewerZoom = 1;
 const root = createRoot({
   name: "Local Diff", devtools: false,
+  onResize() {
+    // Pixel follows terminal font size; keep the viewer at its own chosen zoom.
+    page?.webContents.setZoomFactor(viewerZoom);
+  },
   onKey(event) {
     // Preserve Ctrl+C for copying selected text; reserve Ctrl+Q for closing.
     if (event.kind === "press" && event.mods.ctrl && event.key === "q") {
