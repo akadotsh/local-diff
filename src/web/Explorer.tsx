@@ -8,6 +8,7 @@ import { File, Virtualizer } from "@pierre/diffs/react";
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import { prepareFileTreeInput, type GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
+import { SelectMenu } from "./SelectMenu";
 
 type Listing = { paths: string[]; statuses: Record<string, string> };
 const NO_LINE_ANNOTATIONS: LineAnnotation[] = [];
@@ -82,10 +83,15 @@ function ExplorerInlineComposer({
       <textarea aria-label="Question for agent" value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask about these lines…" rows={3} />
       <div className={`composer-actions ${stylex.props(styles.composerActions).className}`}>
         {targets.length > 0 && (
-          <select aria-label="Target Rex pane" value={target} onChange={event => setTarget(event.target.value)}>
-            <option value="">Choose agent pane…</option>
-            {targets.map(agent => <option key={agent.id} value={agent.id}>{agent.agent} · {agent.id.slice(-6)}</option>)}
-          </select>
+          <SelectMenu
+            ariaLabel="Target Rex pane"
+            placeholder="Choose agent pane…"
+            value={target}
+            options={targets.map(agent => ({ value: agent.id, label: `${agent.agent} · ${agent.id.slice(-6)}` }))}
+            onChange={setTarget}
+            align="start"
+            variant="inline"
+          />
         )}
         <button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} onClick={() => void sendToAgent(true)}>Copy for agent</button>
         {targets.length > 0 && <button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} disabled={!targets.some(agent => agent.id === target)} onClick={() => void sendToAgent()}>Ask Agent</button>}

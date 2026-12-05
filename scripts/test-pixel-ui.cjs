@@ -71,6 +71,16 @@ async function checkViewer() {
     await expect('document.activeElement?.getAttribute("aria-label") === "Go to file"', 'Escape restores focus');
     await expect('!document.querySelector(".quick-switcher")', 'Escape unmounts picker');
     passed.push('Cmd+P through Rex/Pixel, viewport fit, Escape and focus restoration');
+    await evaluate(`document.activeElement?.blur()`);
+    await key('/');
+    await expect('document.querySelector(".quick-switcher[open] input") === document.activeElement', '/ opens file picker');
+    await key('escape');
+    await expect('!document.querySelector(".quick-switcher")', '/ picker dismissed');
+    await key('ctrl+k');
+    await expect('document.querySelector(".quick-switcher[open]")?.getAttribute("aria-label") === "Command palette"', 'Ctrl+K opens command palette');
+    await key('escape');
+    await expect('!document.querySelector(".quick-switcher")', 'Ctrl+K palette dismissed');
+    passed.push('/ and Ctrl+K fallbacks that terminals do not intercept');
     await openPicker('ctrl+p');
     await query('missing-file');
     await expect('document.querySelector(".quick-switcher [role=status]")?.textContent === "No matches."', 'no matches');
@@ -97,7 +107,8 @@ async function checkViewer() {
     await command('Settings: Open');
     await expect('document.querySelector(".settings-dialog[open]") != null', 'settings command');
     const settingsStyle = await evaluate(`(() => Object.fromEntries(['.settings-dialog', '.settings-nav', '.layout-choice', '.layout-preview', '.theme-choice', '.theme-swatch'].map(selector => { const style = getComputedStyle(document.querySelector(selector)); return [selector, {borderTopWidth: style.borderTopWidth, backgroundColor: style.backgroundColor}]; })))()`);
-    assert.notEqual(settingsStyle['.settings-nav'].backgroundColor, 'rgba(0, 0, 0, 0)');
+    // The settings nav intentionally drops its tint in narrow (≤560px) panes.
+    if (await evaluate('innerWidth > 560')) assert.notEqual(settingsStyle['.settings-nav'].backgroundColor, 'rgba(0, 0, 0, 0)');
     assert.deepEqual(settingsStyle, {
       '.settings-dialog': { borderTopWidth: '1px', backgroundColor: 'rgb(34, 34, 37)' },
       '.settings-nav': { borderTopWidth: '0px', backgroundColor: settingsStyle['.settings-nav'].backgroundColor },
@@ -146,10 +157,10 @@ async function checkViewer() {
     await command('View: Show Changes');
     assert.equal(await cursor('.file-item a'), 'pointer');
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('.viewed-toggle')).borderTopWidth`), '0px');
-    assert.equal(await cursor('.app-header select'), 'pointer');
-    await evaluate(`document.querySelector('.app-header select').disabled = true`);
-    assert.equal(await cursor('.app-header select:disabled'), 'default');
-    await evaluate(`document.querySelector('.app-header select').disabled = false`);
+    assert.equal(await cursor('.scope-select-trigger'), 'pointer');
+    await evaluate(`document.querySelector('.scope-select-trigger').disabled = true`);
+    assert.equal(await cursor('.scope-select-trigger:disabled'), 'default');
+    await evaluate(`document.querySelector('.scope-select-trigger').disabled = false`);
     await command('Settings: Open');
     assert.equal(await cursor('.settings-nav-item'), 'default');
     assert.equal(await cursor('.layout-choice'), 'pointer');

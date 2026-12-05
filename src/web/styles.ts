@@ -32,45 +32,188 @@ export const styles = stylex.create({
   },
   appHeader: {
     flex: "none",
-    minHeight: "52px",
+    minHeight: "var(--header-min-height)",
     display: "flex",
     alignItems: "center",
     gap: {
-      default: "10px",
-      "@media (max-width: 800px)": "8px"
+      default: "8px",
+      "@media (max-width: 560px)": "6px"
     },
     padding: {
-      default: "10px 16px",
-      "@media (max-width: 800px)": "8px 12px"
+      default: "var(--header-padding)",
+      "@media (max-width: 560px)": "8px 10px"
     },
     backgroundColor: "var(--surface)",
     borderBottomWidth: "1px",
     borderBottomStyle: "solid",
     borderBottomColor: "var(--border)",
-    flexWrap: {
-      default: null,
-      "@media (max-width: 800px)": "wrap"
-    }
   },
   appIdentity: {
     display: "flex",
     alignItems: "center",
-    gap: "9px",
-    flex: {
-      default: "1",
-      "@media (max-width: 800px)": "1"
-    },
+    gap: "8px",
+    flex: "1",
+    minWidth: "0",
     whiteSpace: "nowrap"
   },
   mobileTabs: {
     display: {
       default: "none",
-      "@media (max-width: 800px)": "flex"
+      "@media (max-width: 560px)": "flex"
     },
-    gap: {
-      default: null,
-      "@media (max-width: 800px)": "4px"
+    alignItems: "center"
+  },
+  headerSearchButton: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "7px",
+    minHeight: "var(--toolbar-control-size)",
+    padding: {
+      default: "4px 8px 4px 9px",
+      "@media (max-width: 520px)": "4px 8px"
+    },
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--border)",
+    borderRadius: "6px",
+    backgroundColor: "var(--surface-inset)",
+    color: "var(--muted)",
+    fontSize: "12px",
+    whiteSpace: "nowrap",
+  },
+  headerSearchShortcut: {
+    display: {
+      default: "inline-flex",
+      "@media (max-width: 520px)": "none"
+    },
+    alignItems: "center",
+    height: "18px",
+    padding: "0 5px",
+    marginLeft: "6px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--border)",
+    borderRadius: "4px",
+    fontSize: "10px",
+    lineHeight: "1",
+    color: "var(--muted)",
+    fontFamily: "inherit"
+  },
+  headerIconButton: {
+    display: "grid",
+    placeItems: "center",
+    flex: "none",
+    width: "var(--toolbar-control-size)",
+    minHeight: "var(--toolbar-control-size)",
+    padding: "5px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "transparent",
+    borderRadius: "6px",
+    backgroundColor: "transparent",
+    color: "var(--muted)"
+  },
+  selectTrigger: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "7px",
+    flexShrink: "0",
+    minHeight: "30px",
+    padding: "4px 8px 4px 10px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--border)",
+    borderRadius: "6px",
+    backgroundColor: "var(--surface-inset)",
+    color: "var(--text)",
+    fontSize: "12px",
+    whiteSpace: "nowrap"
+  },
+  selectTriggerInline: {
+    minWidth: "0",
+    maxWidth: "100%",
+    minHeight: "28px",
+    padding: "3px 7px",
+    borderColor: "transparent",
+    backgroundColor: "transparent",
+    color: "var(--text-secondary)",
+    fontSize: "11px"
+  },
+  selectTriggerLabel: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap"
+  },
+  selectChevron: {
+    width: "13px",
+    height: "13px",
+    color: "var(--muted)",
+    flexShrink: "0",
+    transition: {
+      default: "transform 150ms var(--ease-out), color 120ms ease",
+      "@media (prefers-reduced-motion: reduce)": "none"
     }
+  },
+  selectChevronOpen: {
+    transform: "rotate(180deg)",
+    color: "var(--text)"
+  },
+  selectPopover: {
+    position: "fixed",
+    zIndex: "50",
+    maxWidth: "min(280px, calc(100vw - 16px))",
+    maxHeight: "min(260px, calc(100dvh - 24px))",
+    overflowY: "auto",
+    padding: "4px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)",
+    borderRadius: "8px",
+    backgroundColor: "var(--surface-raised)",
+    color: "var(--text)",
+    boxShadow: "var(--menu-shadow)",
+    outline: "none",
+    opacity: "1",
+    transform: "translateY(0) scale(1)",
+    transition: {
+      default: "opacity 140ms var(--ease-out), transform 140ms var(--ease-out)",
+      "@media (prefers-reduced-motion: reduce)": "none"
+    }
+  },
+  selectOption: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "12px",
+    minHeight: "28px",
+    padding: "5px 8px 5px 9px",
+    borderRadius: "5px",
+    color: "var(--text-secondary)",
+    fontSize: "12px",
+    cursor: "pointer",
+    userSelect: "none"
+  },
+  selectOptionHighlighted: {
+    backgroundColor: "var(--picker-selected)",
+    color: "var(--text)"
+  },
+  selectOptionSelected: {
+    color: "var(--text)",
+    fontWeight: "500"
+  },
+  selectOptionLabel: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap"
+  },
+  selectOptionCheck: {
+    display: "grid",
+    placeItems: "center",
+    width: "14px",
+    height: "14px",
+    flexShrink: "0",
+    color: "var(--text)"
   },
   sidebarHeading: {
     display: "flex",
@@ -93,7 +236,7 @@ export const styles = stylex.create({
   sidebarToggle: {
     display: {
       default: "grid",
-      "@media (max-width: 800px)": "none"
+      "@media (max-width: 560px)": "none"
     },
     placeItems: "center",
     flex: "none",
@@ -164,8 +307,8 @@ export const styles = stylex.create({
   sidebarSettingsTrigger: {
     display: "grid",
     placeItems: "center",
-    width: "28px",
-    minHeight: "28px",
+    width: "var(--settings-control-size)",
+    minHeight: "var(--settings-control-size)",
     padding: "5px",
     borderColor: "transparent",
     background: "transparent",
@@ -439,6 +582,33 @@ export const styles = stylex.create({
     color: "var(--text)",
     fontSize: "12px",
     fontWeight: "550"
+  },
+  densityChoices: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: {
+      default: "8px",
+      "@media (max-width: 560px)": "6px"
+    }
+  },
+  densityChoice: {
+    position: "relative",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    minWidth: "0",
+    padding: "9px 11px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)",
+    borderRadius: "7px",
+    backgroundColor: "var(--app-bg)",
+    cursor: "pointer",
+    transition: {
+      default: "border-color 120ms ease, background-color 120ms ease, transform 120ms var(--ease-out)",
+      "@media (prefers-reduced-motion: reduce)": "none"
+    }
   },
   footerBranch: {
     marginLeft: "auto",
@@ -759,7 +929,7 @@ export const styles = stylex.create({
     touchAction: "none",
     display: {
       default: null,
-      "@media (max-width: 800px)": "none"
+      "@media (max-width: 560px)": "none"
     }
   },
   markdownPreviewToolbar: {

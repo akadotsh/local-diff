@@ -23,11 +23,17 @@ import {
 } from "../shared/review";
 import "./style.css";
 import type { ExplorerHandle } from "./Explorer";
-import type { QuickCommand } from "./QuickSwitcher";
+import { QuickSwitcher, type QuickCommand } from "./QuickSwitcher";
+import { SelectMenu } from "./SelectMenu";
 import { SidebarResize } from "./SidebarResize";
+import { compactViewportQuery, resolveDensity } from "./density";
 
 const Explorer = lazy(() => import("./Explorer").then(m => ({ default: m.Explorer })));
-const QuickSwitcher = lazy(() => import("./QuickSwitcher").then(m => ({ default: m.QuickSwitcher })));
+
+const isTerminalHost = /local-diff-pixel|Electron/i.test(navigator.userAgent);
+const isMacPlatform = !isTerminalHost && /Mac|iPhone|iPad/i.test(navigator.platform);
+const fileShortcutLabel = isTerminalHost ? "⌃P" : isMacPlatform ? "⌘P" : "Ctrl+P";
+const commandShortcutLabel = isTerminalHost ? "⌃⇧P" : isMacPlatform ? "⌘⇧P" : "Ctrl+Shift+P";
 
 const token =
   document.querySelector<HTMLMetaElement>('meta[name="review-token"]')
@@ -38,6 +44,11 @@ const agentIcons: Record<string, string> = {
   Claude: new URL("./assets/claude.svg", import.meta.url).href,
   OpenCode: new URL("./assets/opencode.svg", import.meta.url).href,
 };
+const SCOPE_OPTIONS = [
+  { value: "all", label: "All changes" },
+  { value: "working", label: "Working tree" },
+  { value: "staged", label: "Staged" },
+] as const;
 const NO_ANNOTATIONS: DiffLineAnnotation[] = [];
 type Selection = {
   patch: string;
@@ -150,20 +161,17 @@ function DiffInlineComposer({
       <div className={`composer-actions ${stylex.props(styles.composerActions).className}`}>
         {targets.length > 0 && (
           <div className={`composer-destination ${stylex.props(styles.composerDestination).className}`}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3m6 0h4" /></svg>
-            <select
-              aria-label="Target Rex pane"
+            <SelectMenu
+              ariaLabel="Target Rex pane"
               title={targets.find(t => t.id === target)?.label || "Choose an agent pane"}
+              placeholder="Choose agent pane…"
               value={target}
-              onChange={e => setTarget(e.target.value)}
-            >
-              <option value="">Choose agent pane…</option>
-              {targets.map(t => (
-                <option key={t.id} value={t.id}>
-                  {t.agent} · {t.id.slice(-6)}
-                </option>
-              ))}
-            </select>
+              options={targets.map(t => ({ value: t.id, label: `${t.agent} · ${t.id.slice(-6)}` }))}
+              onChange={setTarget}
+              align="start"
+              variant="inline"
+              icon={<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3m6 0h4" /></svg>}
+            />
           </div>
         )}
         <button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} onClick={() => onCopy(buildMessage())}>
@@ -312,11 +320,10 @@ function App() {
   const [status, setStatus] = useState("");
   const [copyFallback, setCopyFallback] = useState("");
   const [mobileView, setMobileView] = useState<"diff" | "files">("diff");
-  const [density, setDensity] = useState<"comfortable" | "compact">(
-    () =>
-      (localStorage.getItem("rex-review-density") as
-        "comfortable" | "compact") || "comfortable",
-  );
+  // The old density key also stored automatic defaults, so it cannot identify a manual choice.
+  const [densityPreference, setDensity] = useState(() => localStorage.getItem("local-diff-density-preference") || "auto");
+  const [compactViewport, setCompactViewport] = useState(() => matchMedia(compactViewportQuery).matches);
+  const density = resolveDensity(densityPreference, compactViewport);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarSide, setSidebarSide] = useState<"left" | "right">(
     () => localStorage.getItem("rex-review-sidebar-side") === "right" ? "right" : "left",
@@ -354,8 +361,17 @@ function App() {
   }, [sidebarOpen]);
   useEffect(() => {
     document.body.dataset.density = density;
-    localStorage.setItem("rex-review-density", density);
   }, [density]);
+  useEffect(() => {
+    localStorage.setItem("local-diff-density-preference", densityPreference);
+  }, [densityPreference]);
+  useEffect(() => {
+    const query = matchMedia(compactViewportQuery);
+    const update = () => setCompactViewport(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   useEffect(() => {
     localStorage.setItem("rex-review-sidebar-side", sidebarSide);
   }, [sidebarSide]);
@@ -370,6 +386,22 @@ function App() {
     document.documentElement.style.colorScheme = effectiveTheme;
     localStorage.setItem("rex-review-theme", themePreference);
   }, [effectiveTheme, themePreference]);
+  useEffect(() => {
+    const root = document.documentElement;
+    const onPointerDown = () => {
+      root.dataset.focusSource = "pointer";
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") root.dataset.focusSource = "escape";
+      else if (event.key === "Tab") root.dataset.focusSource = "keyboard";
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, []);
   useEffect(() => {
     const dialog = sidebarSettingsDialogRef.current;
     if (sidebarSettingsOpen && dialog && !dialog.open) dialog.showModal();
@@ -438,16 +470,17 @@ function App() {
   }, [pendingFile, sidebarMode, fileNames]);
   const clearPendingFile = useCallback(() => setPendingFile(undefined), []);
   const commands: QuickCommand[] = [
-    { label: "Go to File", shortcut: "⌘P / Ctrl+P", run: () => setPicker("files") },
+    { label: "Go to File", shortcut: `${fileShortcutLabel} / /`, run: () => setPicker("files") },
     { label: "View: Show Changes", run: () => { setSidebarMode("changes"); setMobileView("diff"); } },
     { label: "View: Show Explorer", run: () => { showExplorer(); setSidebarOpen(true); setMobileView("files"); } },
-    { label: "View: Toggle Sidebar", run: () => setSidebarOpen(value => !value) },
+    { label: "View: Toggle Sidebar", shortcut: "[", run: () => setSidebarOpen(value => !value) },
     { label: "Settings: Open", run: () => setSidebarSettingsOpen(true) },
     ...(["dark", "light", "system"] as const).map(theme => ({ label: `Theme: ${theme[0].toUpperCase()}${theme.slice(1)}`, run: () => setThemePreference(theme) })),
     { label: "Layout: Move Sidebar Left", run: () => setSidebarSide("left") },
     { label: "Layout: Move Sidebar Right", run: () => setSidebarSide("right") },
     { label: "Density: Comfortable", run: () => setDensity("comfortable") },
     { label: "Density: Compact", run: () => setDensity("compact") },
+    { label: "Density: Automatic", run: () => setDensity("auto") },
     { label: "Changes: All", run: () => setMode("all") },
     { label: "Changes: Working Tree", run: () => setMode("working") },
     { label: "Changes: Staged", run: () => setMode("staged") },
@@ -458,20 +491,47 @@ function App() {
     ] : []),
   ];
   useEffect(() => {
+    function isEditableTarget(event: KeyboardEvent) {
+      for (const node of event.composedPath()) {
+        if (!(node instanceof HTMLElement)) continue;
+        const tag = node.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || node.isContentEditable) return true;
+        if (node.getAttribute("role") === "listbox") return true;
+      }
+      return false;
+    }
     function keydown(event: KeyboardEvent) {
       if (event.isComposing || event.defaultPrevented || event.altKey) return;
       if (document.querySelector("dialog[open]:not(.quick-switcher)")) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && (key === "p" || key === "k")) {
         event.preventDefault();
-        const mode = event.shiftKey ? "commands" : "files";
-        setPicker(current => current === mode ? null : mode);
-      } else if (!picker && sidebarMode === "explorer" && event.ctrlKey && event.key === "Tab") {
+        event.stopPropagation();
+        const nextMode = key === "k" || event.shiftKey ? "commands" : "files";
+        setPicker(current => current === nextMode ? null : nextMode);
+        return;
+      }
+      if (!picker && sidebarMode === "explorer" && event.ctrlKey && event.key === "Tab") {
         event.preventDefault();
+        event.stopPropagation();
         explorerRef.current?.cycleTab(event.shiftKey ? -1 : 1);
+        return;
+      }
+      if (!picker && !event.metaKey && !event.ctrlKey && !isEditableTarget(event)) {
+        if (event.key === "/" || event.key === "t") {
+          event.preventDefault();
+          setPicker("files");
+        } else if (event.key === "?" || event.key === ">") {
+          event.preventDefault();
+          setPicker("commands");
+        } else if (event.key === "[") {
+          event.preventDefault();
+          setSidebarOpen(value => !value);
+        }
       }
     }
-    window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
+    window.addEventListener("keydown", keydown, true);
+    return () => window.removeEventListener("keydown", keydown, true);
   }, [picker, sidebarMode]);
   const copy = useCallback(async (text: string) => {
     try {
@@ -511,6 +571,20 @@ function App() {
   return (
     <>
       <header className={`app-header ${stylex.props(styles.appHeader).className} ${sidebarMode === "explorer" ? "explorer-mode" : ""}`}>
+        <nav className={`mobile-tabs ${stylex.props(styles.mobileTabs).className}`} aria-label="View">
+          <button
+            type="button"
+            aria-label={mobileView === "files" ? "Show diff" : "Show files"}
+            title={mobileView === "files" ? "Show diff" : "Show files"}
+            aria-pressed={mobileView === "files"}
+            onClick={() => setMobileView(current => current === "files" ? "diff" : "files")}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
+            </svg>
+          </button>
+        </nav>
         <div className={`app-identity ${stylex.props(styles.appIdentity).className}`}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="5" />
@@ -520,41 +594,40 @@ function App() {
           </svg>
           <b>Local Diff</b>
         </div>
-        <nav className={`mobile-tabs ${stylex.props(styles.mobileTabs).className}`}>
-          <button
-            aria-pressed={mobileView === "diff"}
-            onClick={() => setMobileView("diff")}
-          >
-            Diff
-          </button>
-          <button
-            aria-pressed={mobileView === "files"}
-            onClick={() => setMobileView("files")}
-          >
-            Files
-          </button>
-        </nav>
-        <button type="button" aria-label="Go to file" title="Go to file (⌘P / Ctrl+P)" onClick={() => setPicker("files")}>Go to file</button>
-        <button type="button" aria-label="Command palette" title="Command palette (⌘⇧P / Ctrl+Shift+P)" onClick={() => setPicker("commands")}>Commands</button>
-        <select
-          aria-label="Change scope"
+        <button
+          type="button"
+          className={`header-search ${stylex.props(styles.headerSearchButton).className}`}
+          aria-label="Go to file"
+          title={`Go to file (${fileShortcutLabel} or /)`}
+          onClick={() => setPicker("files")}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="m16 16 4.5 4.5" />
+          </svg>
+          <span>Go to file</span>
+          <kbd className={stylex.props(styles.headerSearchShortcut).className}>{fileShortcutLabel}</kbd>
+        </button>
+        <SelectMenu
+          className="scope-select-trigger"
+          ariaLabel="Change scope"
           value={mode}
-          onChange={(e) => setMode(e.target.value)}
+          options={SCOPE_OPTIONS}
+          onChange={setMode}
+          align="end"
+        />
+        <button
+          type="button"
+          className={`header-icon-button ${stylex.props(styles.headerIconButton).className}`}
+          aria-label="Command palette"
+          title={`Command palette (${commandShortcutLabel} or ?)`}
+          onClick={() => setPicker("commands")}
         >
-          <option value="all">All changes</option>
-          <option value="working">Working tree</option>
-          <option value="staged">Staged</option>
-        </select>
-        <select
-          aria-label="Display density"
-          value={density}
-          onChange={(e) =>
-            setDensity(e.target.value as "comfortable" | "compact")
-          }
-        >
-          <option value="comfortable">Comfortable</option>
-          <option value="compact">Compact</option>
-        </select>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <path d="m7.5 9.5 3 2.5-3 2.5m5 0h4" />
+          </svg>
+        </button>
       </header>
       <main
         ref={layoutRef}
@@ -661,7 +734,7 @@ function App() {
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="12" cy="12" r="3" />
-                  <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2 2-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-2.8v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1-2-2 .1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H5.5v-2.8h.2a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 2-2 .1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6v-.2h2.8v.2a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1 2 2-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2V14h-.2a1.7 1.7 0 0 0-1.6 1z" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
                 </svg>
               </button>
             </div>
@@ -757,9 +830,7 @@ function App() {
         )}
       </main>
       {picker && (
-        <Suspense fallback={null}>
-          <QuickSwitcher key={picker} mode={picker} token={token} changedFiles={fileNames} commands={commands} onFile={openQuickFile} onClose={() => setPicker(null)} />
-        </Suspense>
+        <QuickSwitcher key={picker} mode={picker} token={token} changedFiles={fileNames} commands={commands} onFile={openQuickFile} onClose={() => setPicker(null)} />
       )}
       <dialog
         ref={sidebarSettingsDialogRef}
@@ -830,6 +901,21 @@ function App() {
                       <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
                         {themePreference === theme && <svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8" /></svg>}
                       </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </section>
+            <section className="appearance-setting" aria-labelledby="settings-density-title">
+              <h4 id="settings-density-title">Display density</h4>
+              <p>Automatic uses compact spacing in smaller panes and comfortable spacing in larger panes.</p>
+              <div className={stylex.props(styles.densityChoices).className} role="radiogroup" aria-label="Display density">
+                {(["auto", "comfortable", "compact"] as const).map(option => (
+                  <label className={`density-choice ${stylex.props(styles.densityChoice).className}${densityPreference === option ? " selected" : ""}`} key={option}>
+                    <input type="radio" name="display-density" value={option} checked={densityPreference === option} onChange={() => setDensity(option)} />
+                    <span className={stylex.props(styles.themeChoiceLabel).className}>{option === "auto" ? "Automatic" : option[0].toUpperCase() + option.slice(1)}</span>
+                    <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
+                      {densityPreference === option && <svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8" /></svg>}
                     </span>
                   </label>
                 ))}
