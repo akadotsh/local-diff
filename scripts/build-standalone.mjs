@@ -20,6 +20,7 @@ await rm(output, { recursive: true, force: true });
 await mkdir(temp, { recursive: true });
 await mkdir(output, { recursive: true });
 await cp(resolve(root, 'dist'), resolve(output, 'dist'), { recursive: true });
+await cp(resolve(root, 'skills'), resolve(output, 'skills'), { recursive: true });
 await cp(resolve(root, 'hosts/pixel/dist'), resolve(output, 'hosts/pixel/dist'), { recursive: true });
 for (const file of ['package.json', 'package-lock.json']) await cp(resolve(root, 'hosts/pixel', file), resolve(output, file));
 const runtime = spawnSync('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], { cwd: output, stdio: 'inherit' });

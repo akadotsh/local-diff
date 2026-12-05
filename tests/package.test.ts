@@ -16,4 +16,5 @@ test('publishes the local-diff command', async () => {
   assert.ok(manifest.files.includes('dist'));
   assert.ok(manifest.files.includes('hosts/pixel/dist'));
   assert.ok(manifest.files.includes('local-diff.lua'));
+  assert.ok(manifest.files.includes('skills'));
 });

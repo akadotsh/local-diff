@@ -9,10 +9,23 @@ import { parseCliArgs } from './shared/cliArgs.js';
 import { startServer } from './server.js';
 import { pixelCommand, runPixelCLI } from './pixel.js';
 import { installedVersion, standaloneVersion, upgrade } from './upgrade.js';
+import { setupAgents } from './agentSetup.js';
 
 async function main() {
   const standalone = standaloneVersion !== undefined;
   const commandArgs = process.argv.slice(2);
+  if (commandArgs[0] === 'agent') {
+    const setupFlags = new Set(commandArgs.slice(2));
+    if (
+      commandArgs[1] !== 'setup' ||
+      setupFlags.size !== commandArgs.length - 2 ||
+      [...setupFlags].some(flag => flag !== '--dry-run' && flag !== '--force')
+    ) {
+      throw new Error('Usage: local-diff agent setup [--dry-run] [--force]');
+    }
+    console.log(await setupAgents({ dryRun: setupFlags.has('--dry-run'), force: setupFlags.has('--force') }));
+    return;
+  }
   if (commandArgs[0] === '--version' && commandArgs.length === 1) { console.log(installedVersion()); return; }
   if (commandArgs[0] === 'upgrade') {
     if (standalone) throw new Error('To upgrade this standalone installation, rerun: curl -fsSL https://raw.githubusercontent.com/akadotsh/local-diff/main/install.sh | sh');

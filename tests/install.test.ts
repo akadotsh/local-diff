@@ -30,9 +30,10 @@ test('curl installer installs, upgrades, verifies checksums and preserves instal
   writeFileSync(join(release, 'package.json'), '{}');
   writeFileSync(join(release, 'local-diff.lua'), '-- fixture');
   writeFileSync(join(release, 'LICENSE'), 'fixture');
+  cpSync(resolve('skills'), join(release, 'skills'), { recursive: true });
   const asset = 'local-diff-darwin-arm64.tar.gz', archive = join(dir, asset);
   const pack = () => {
-    const result = spawnSync('tar', ['-czf', archive, '-C', release, 'local-diff', 'dist', 'hosts', 'node_modules', 'package.json', 'local-diff.lua', 'LICENSE', 'THIRD_PARTY_NOTICES']);
+    const result = spawnSync('tar', ['-czf', archive, '-C', release, 'local-diff', 'dist', 'hosts', 'node_modules', 'package.json', 'local-diff.lua', 'LICENSE', 'THIRD_PARTY_NOTICES', 'skills']);
     assert.equal(result.status, 0);
     writeFileSync(`${archive}.sha256`, `${createHash('sha256').update(readFileSync(archive)).digest('hex')}  ${asset}\n`);
   };
@@ -44,6 +45,12 @@ test('curl installer installs, upgrades, verifies checksums and preserves instal
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout, /export PATH=/);
   assert.ok(existsSync(join(readlinkSync(executable), '../dist/index.html')));
+  assert.equal(readFileSync(join(readlinkSync(executable), '../skills/local-diff/SKILL.md'), 'utf8'), readFileSync(resolve('skills/local-diff/SKILL.md'), 'utf8'));
+  if (existsSync(realBinary)) {
+    const setup = spawnSync(executable, ['agent', 'setup', '--dry-run'], { env, encoding: 'utf8' });
+    assert.equal(setup.status, 0, setup.stderr);
+    assert.match(setup.stdout, /local-diff[/\\]SKILL.md/);
+  }
   assert.equal(spawnSync(executable, ['--version'], { env }).status, 0);
   assert.equal((spawnSync('node', ['--version'], { env }).error as NodeJS.ErrnoException)?.code, 'ENOENT', 'Node is absent');
   const old = readlinkSync(executable);
