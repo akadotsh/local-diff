@@ -95,7 +95,7 @@ This installs into `~/.agents/skills` (shared by agents including Codex and Open
 
 Use `local-diff agent setup --dry-run` to see the destinations, or `local-diff agent setup --force` to overwrite existing copies after upgrading. By default, existing skills are preserved so personal edits are not lost. Setup installs skill instructions only; it does not add automatic hooks or modify agent settings. Agents without skill discovery can still run the CLI through their shell tool.
 
-The optional Rex integration uses supplied pane context rather than `rex whoami`. Shared background shells can inherit another pane's environment: pass reliable `--session` and `--block` identifiers, or use `--no-open` and open the printed URL. Direct insertion into an agent pane is currently Rex-only; copying context works independently of the agent or terminal.
+Use `local-diff --rex` to open inside Rex. The CLI matches its process to a pane for a split; shared background agents without reliable pane context open a new tab when exactly one Rex session exists. With multiple sessions, pass `--session ID`; add `--block ID` to split beside a specific pane. Inherited pane IDs and `rex whoami` are not used to guess the destination. Direct insertion into an agent pane is currently Rex-only; copying context works independently of the agent or terminal.
 
 Use **⌘P** (macOS) or **Ctrl+P** to find a repository file by name or path, including fuzzy matches. Changed files open at their diff in the current change scope; other files open in Explorer tabs. Use **↑ / ↓**, **Enter**, and **Esc** to select, open, and dismiss. The header also has buttons for the file picker and command palette.
 

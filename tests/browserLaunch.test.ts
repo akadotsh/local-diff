@@ -9,16 +9,17 @@ import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { createApp } from '../src/server.js';
 
-test('browser and headless launches reuse the viewer without Rex', async t => {
+test('browser, headless, and discovered Rex launches reuse the viewer', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'local-diff-browser-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const root = await realpath(directory);
   assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
   // Supply an existing viewer on an ephemeral port so tests never collide with active sessions or leak daemons.
+  let viewerSession: string | null = null;
   const server = createServer((request, response) => {
     if (request.url === '/api/status') {
       response.setHeader('content-type', 'application/json');
-      response.end(JSON.stringify({ app: 'local-diff', root, session: null }));
+      response.end(JSON.stringify({ app: 'local-diff', root, session: viewerSession }));
       return;
     }
     response.statusCode = 404;
@@ -69,6 +70,36 @@ test('browser and headless launches reuse the viewer without Rex', async t => {
   const failed = await run(process.execPath, [cli], { cwd: root, env, timeout: 10_000 });
   assert.match(failed.stdout, /Local Diff:/);
   assert.match(failed.stderr, new RegExp(`Open http://127\\.0\\.0\\.1:${port} manually`));
+  // The launch command owns discovery; the agent does not need separate rex/ps approvals.
+  viewerSession = 'session:discovered';
+  await rm(calls, { force: true });
+  const rexCalls = join(root, 'rex-launch');
+  await writeFile(join(root, 'ps'), `#!${process.execPath}\nconsole.log(process.ppid + ' 900001\\n900001 1');\n`, { mode: 0o755 });
+  await writeFile(join(root, 'rex'), `#!${process.execPath}
+import { writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+if (args[0] === '--autostart=false') console.log(JSON.stringify({sessions:[{session_id:'session:discovered'}]}));
+else if (args[0] === 'block' && args[1] === 'ls') console.log(JSON.stringify({blocks:[{block_id:'block:agent',creator_name:'com.superlogical.terminal'}]}));
+else if (args[0] === 'block' && args[1] === 'call') console.log(JSON.stringify({foreground:{pid:900001}}));
+else if (args[0] === 'run') writeFileSync(${JSON.stringify(rexCalls)}, JSON.stringify(args));
+else process.exit(1);
+`, { mode: 0o755 });
+  const terminal = await run(process.execPath, [cli, '--rex'], {
+    cwd: root, env: { ...env, REX_SESSION: 'wrong-session', REX_BLOCK: 'wrong-pane' }, timeout: 10_000,
+  });
+  assert.match(terminal.stdout, /Local Diff:/);
+  const launchArgs: string[] = JSON.parse(await readFile(rexCalls, 'utf8'));
+  assert.equal(launchArgs[launchArgs.indexOf('--session') + 1], 'session:discovered');
+  assert.equal(launchArgs[launchArgs.indexOf('--block') + 1], 'block:agent');
+  await assert.rejects(readFile(calls), { code: 'ENOENT' });
+  await writeFile(join(root, 'ps'), `#!${process.execPath}\nconsole.log(process.ppid + ' 900001 node\\n900001 900002 /codex/app-server-daemon/bin/codex\\n900002 1 codex');\n`, { mode: 0o755 });
+  const shared = await run(process.execPath, [cli, '--rex'], { cwd: root, env, timeout: 10_000 });
+  assert.match(shared.stdout, /new Rex tab/);
+  const tabArgs: string[] = JSON.parse(await readFile(rexCalls, 'utf8'));
+  assert.equal(tabArgs[tabArgs.indexOf('--session') + 1], 'session:discovered');
+  assert.ok(!tabArgs.includes('--block'));
+  assert.ok(!tabArgs.some(arg => arg.startsWith('--split=')));
+  await assert.rejects(readFile(calls), { code: 'ENOENT' });
 });
 
 test('agent targets are optional outside Rex', async () => {

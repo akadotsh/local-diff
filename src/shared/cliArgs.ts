@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 
-export type CliOptions = { help: boolean; noOpen?: boolean; cwd: string; session?: string; block?: string; split: 'right' | 'left' | 'above' | 'below' };
+export type CliOptions = { help: boolean; noOpen?: boolean; rex?: boolean; cwd: string; session?: string; block?: string; split: 'right' | 'left' | 'above' | 'below' };
 
 export function parseCliArgs(argv: string[], currentDirectory: string): CliOptions {
   const options: CliOptions = { help: false, cwd: currentDirectory, split: 'right' };
@@ -8,6 +8,7 @@ export function parseCliArgs(argv: string[], currentDirectory: string): CliOptio
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--no-open') options.noOpen = true;
+    else if (arg === '--rex') options.rex = true;
     else if (arg === '--split' || arg.startsWith('--split=')) {
       const value = arg === '--split' ? argv[++i] : arg.slice('--split='.length);
       if (!value || value.startsWith('--')) throw new Error('--split requires a value');
@@ -24,5 +25,6 @@ export function parseCliArgs(argv: string[], currentDirectory: string): CliOptio
       else options.block = value;
     } else throw new Error(`Unknown option: ${arg}. Run local-diff --help.`);
   }
+  if (options.rex && options.noOpen) throw new Error('--rex and --no-open cannot be used together');
   return options;
 }

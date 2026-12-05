@@ -5,17 +5,27 @@ description: Open Local Diff so the person can review local Git changes in a gra
 
 # Local Diff
 
-Run `local-diff` in the repository. It starts a local server, prints its URL, opens the person's browser, and returns. The person can select code and use **Copy for agent** to paste their question and context back into the conversation.
+Open Local Diff in the repository. Prefer the terminal viewer when the person is using Rex; use the browser outside Rex. The person can select code and use **Copy for agent** to paste their question and context back into the conversation.
 
-For remote, headless or shared background sessions, run `local-diff --no-open` to print the URL without opening a window. On a remote machine the person must forward the printed port to their computer before opening it locally. The server listens only on loopback; do not expose it publicly.
+For an explicitly headless request or a remote machine without a local viewer, run `local-diff --no-open` to print the URL. On a remote machine the person must forward the printed port to their computer before opening it locally. The server listens only on loopback; do not expose it publicly. A shared background shell alone is not a reason to choose `--no-open`.
 
-Inside Rex, the optional Pixel integration opens the viewer in a split pane instead of the browser. Use the session and pane supplied by your terminal integration when available:
+Inside Rex, run one command:
+
+```sh
+local-diff --rex
+```
+
+The CLI opens Pixel in a Rex split when its own process can be matched reliably to a pane. Shared background daemons can serve multiple panes: when the originating pane is unknown and exactly one Rex session exists, the CLI opens a new tab in that session instead. It does not guess from the focused pane or working directory. Supplied reliable pane context can override discovery:
 
 ```sh
 local-diff --session <session-id> --block <pane-id>
 ```
 
-Otherwise, `local-diff` uses `REX_SESSION` and `REX_BLOCK` when present. In a shared background shell these can describe another pane: use reliable explicit identifiers, or `--no-open` and give the person the printed URL. Do not use `rex whoami` to guess the destination. **Ask Agent** can insert context directly into recognized Rex agent panes; the person presses Enter to submit it.
+Do not run `rex ls`, `rex block call`, `ps`, or `rex whoami` yourself to discover a pane. Discovery belongs to the CLI, so the person only needs to approve the launch command, rather than every inspection. If the shell sandbox blocks the launch, request approval for the same `local-diff --rex` command outside the sandbox once. Do not retry discovery with separate tools or change the agent's permission settings.
+
+If multiple Rex sessions exist and the CLI cannot identify its pane, report its error and ask which session to use. Run `local-diff --rex --session <session-id>` to open a new tab there. Do not silently switch a terminal request to a browser URL. Outside Rex, run `local-diff` to open the browser normally.
+
+**Ask Agent** can insert context directly into recognized Rex agent panes; the person presses Enter to submit it.
 
 Use `--cwd <repository-path>` if your shell is elsewhere, and `--split below` for a top/bottom layout (default: right).
 

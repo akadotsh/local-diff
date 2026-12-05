@@ -10,6 +10,7 @@ import { startServer } from './server.js';
 import { pixelCommand, runPixelCLI } from './pixel.js';
 import { installedVersion, standaloneVersion, upgrade } from './upgrade.js';
 import { setupAgents } from './agentSetup.js';
+import { discoverRexTarget } from './rexTarget.js';
 
 async function main() {
   const standalone = standaloneVersion !== undefined;
@@ -35,16 +36,23 @@ async function main() {
   }
   const options = parseCliArgs(process.argv.slice(2), process.cwd());
   if (options.help) {
-    console.log('local-diff — review local Git changes\n\nUsage: local-diff [--cwd PATH] [--no-open]\n\nOptional Rex integration: --split right|left|above|below, --session ID, --block ID\n\nOther commands: local-diff agent setup [--dry-run] [--force], local-diff upgrade [--check], local-diff --version\n\nRun inside a Git repository from any shell or coding agent. Opens your browser, or Pixel in a Rex pane. --no-open prints the viewer URL without opening a window. Requires Git. Requires Node.js 22 or newer for npm installations.');
+    console.log('local-diff — review local Git changes\n\nUsage: local-diff [--cwd PATH] [--rex | --no-open]\n\nRex terminal viewer: --rex (opens a split or a new Rex tab)\nOptional Rex integration: --split right|left|above|below, --session ID, --block ID\n\nOther commands: local-diff agent setup [--dry-run] [--force], local-diff upgrade [--check], local-diff --version\n\nRun inside a Git repository from any shell or coding agent. Opens your browser, or Pixel in a Rex pane. --no-open prints the viewer URL without opening a window. Requires Git. Requires Node.js 22 or newer for npm installations.');
     return;
   }
 
   const cwd = options.cwd;
-  const block = options.noOpen ? undefined : options.block || process.env.REX_BLOCK || undefined;
-  const session = block ? options.session || process.env.REX_SESSION || block : undefined;
   const repoResult = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' });
   if (repoResult.error || repoResult.status !== 0) throw new Error(`Run inside a Git repository: ${repoResult.stderr?.trim() || repoResult.error?.message || 'git failed'}`);
   const root = await realpath(repoResult.stdout.trim());
+  let block = options.noOpen ? undefined : options.block;
+  let session = options.noOpen ? undefined : options.session || (block ? block : undefined);
+  if (!options.noOpen && !session && (options.rex || process.env.REX_BLOCK || process.env.REX_SESSION)) {
+    let pane;
+    try { pane = await discoverRexTarget(); }
+    catch (error) { throw new Error(`Could not discover the Rex pane: ${error instanceof Error ? error.message : String(error)}. Pass --session and --block explicitly, or use --no-open.`); }
+    if (!pane) throw new Error('Could not uniquely identify a Rex destination. Pass --session to open a new tab, or --session and --block to open a split.');
+    ({ block, session } = pane);
+  }
 
   const logPath = join(tmpdir(), `local-diff-server-${process.pid}.log`);
   let log: FileHandle | undefined;
@@ -112,7 +120,7 @@ async function main() {
   const url = `http://127.0.0.1:${info.port}`;
   console.log(`Local Diff: ${url}`);
   if (options.noOpen) return;
-  if (!session || !block) {
+  if (!session) {
     const [opener, ...args] = process.platform === 'darwin' ? ['open', url]
       : process.platform === 'win32' ? ['rundll32.exe', 'url.dll,FileProtocolHandler', url] : ['xdg-open', url];
     const result = spawnSync(opener, args, { encoding: 'utf8', timeout: 5000 });
@@ -120,7 +128,8 @@ async function main() {
     return;
   }
   const [command, ...viewerArgs] = pixelCommand(url);
-  const args = ['run', `--split=${options.split}`, '--ratio', '50', '--focus=false', '--label', 'Local Diff', '-c', root];
+  const args = ['run', '--label', 'Local Diff', '-c', root];
+  if (block) args.push(`--split=${options.split}`, '--ratio', '50', '--focus=false');
   if (session) args.push('--session', session);
   if (block) args.push('--block', block);
   const result = spawnSync('rex', [...args, '--', command, ...viewerArgs], { encoding: 'utf8' });
@@ -128,6 +137,7 @@ async function main() {
     const output = [result.stderr, result.stdout].filter(Boolean).join('\n').trim();
     throw new Error(`Pixel failed to open the viewer (exit ${result.status}). The server remains running at http://127.0.0.1:${info.port}. Log: ${logPath}${output ? `\n${output}` : ''}${result.error ? `\n${result.error.message}` : ''}`);
   }
+  if (!block) console.log('Opened Local Diff in a new Rex tab; the originating pane could not be identified safely.');
 }
 
 const reportError = (error: unknown) => {
