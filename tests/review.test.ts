@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { reviewMessage, selectionContext } from '../src/shared/review.js';
+import { patchFileName, reviewMessage, selectionContext } from '../src/shared/review.js';
+
+test('decodes Git filename escapes and UTF-8 octal bytes without changing literal backslashes', () => {
+  for (const [quoted, expected] of [
+    [String.raw`line\nfeed.ts`, 'line\nfeed.ts'],
+    [String.raw`caf\303\251.ts`, 'café.ts'],
+    [String.raw`literal\\n.ts`, String.raw`literal\n.ts`],
+    [String.raw`bell\a.ts`, 'bell\x07.ts'],
+  ]) {
+    assert.equal(patchFileName(`diff --git "a/${quoted}" "b/${quoted}"\n`), expected);
+  }
+});
 
 test('formats selected added and removed patch lines into agent context', () => {
   const patch = 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -3,2 +3,2 @@\n keep\n-old\n+new';
@@ -14,8 +25,10 @@ test('formats selected added and removed patch lines into agent context', () => 
   assert.match(reviewMessage('/repo', added, 'Explain this'), /Question: Explain this/);
 });
 
-test('preserves selected source lines that resemble Git file headers', () => {
-  const patch = 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n--- old marker\n+++ new marker';
+test('preserves selected source lines that resemble Git file headers and unquotes escaped filenames', () => {
+  const patch = 'diff --git "a/dir b/my \\"file\\".ts" "b/dir b/my \\"file\\".ts"\n--- "a/dir b/my \\"file\\".ts"\n+++ "b/dir b/my \\"file\\".ts"\n@@ -1,2 +1,2 @@\n--- old marker\n+++ new marker';
+  assert.equal(patchFileName(patch), 'dir b/my "file".ts');
+  assert.equal(selectionContext(patch, { start: 1, end: 1, side: 'deletions' }).filename, 'dir b/my "file".ts');
   assert.equal(selectionContext(patch, { start: 1, end: 1, side: 'deletions' }).code, '-- old marker');
   assert.equal(selectionContext(patch, { start: 1, end: 1, side: 'additions' }).code, '++ new marker');
 });

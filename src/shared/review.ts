@@ -1,9 +1,25 @@
 export type DiffSelection = { start:number; end:number; side?:'additions'|'deletions'; endSide?:'additions'|'deletions' };
 
+function unescapeGitPath(raw: string) {
+  return raw.replace(/\\([\\"abfnrtv]|[0-7]{3}(?:\\[0-7]{3})*)/g, (_match, seq: string) => {
+    const escapes: Record<string, string> = { '\\': '\\', '"': '"', a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+    if (seq in escapes) return escapes[seq];
+    return new TextDecoder().decode(Uint8Array.from(seq.split('\\'), byte => parseInt(byte, 8)));
+  });
+}
+
+export function patchFileName(patch: string): string {
+  const fileLine = patch.split('\n', 1)[0] || patch.split('\n').find(line => line.startsWith('diff --git ')) || '';
+  const quoted = fileLine.match(/^diff --git (?:"a\/((?:\\.|[^"\\])+)"|a\/(.+?)) (?:"b\/((?:\\.|[^"\\])+)"|b\/(.+))$/);
+  if (!quoted) return 'unknown';
+  if (quoted[3] !== undefined) return unescapeGitPath(quoted[3]);
+  if (quoted[4] !== undefined) return quoted[4];
+  if (quoted[1] !== undefined) return unescapeGitPath(quoted[1]);
+  return quoted[2] || 'unknown';
+}
+
 export function selectionContext(patch:string, selection:DiffSelection) {
-  const fileLine=patch.split('\n').find(line=>line.startsWith('diff --git '))||'';
-  const name=fileLine.match(/^diff --git a\/(.+) b\/(.+)$/);
-  const filename=(name?.[2]||name?.[1]||'unknown').replaceAll('"','');
+  const filename = patchFileName(patch);
   let oldLine=0,newLine=0; const rows:{old:number;next:number;text:string;oldSide:boolean;newSide:boolean}[]=[];
   for(const line of patch.split('\n')) {
     const hunk=line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
