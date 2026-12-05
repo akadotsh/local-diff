@@ -49,6 +49,7 @@ page.webContents.on("did-fail-load", (_event, code, description, _validatedURL, 
   root.stop(1);
 });
 page.webContents.on("did-finish-load", () => {
+  page?.webContents.focus();
   page?.webContents.setZoomFactor(viewerZoom);
   void page?.webContents.executeJavaScript(`(${installTreeCompatibility.toString()})()`)
     .catch(error => console.error("Tree compatibility failed:", error));
