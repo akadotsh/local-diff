@@ -3,11 +3,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { runViewer } from './dev-session.mjs';
+import { configureTerminal } from '../dist/terminal.js';
 
 const run = promisify(execFile);
 const checkout = fileURLToPath(new URL('../../..', import.meta.url));
 const repository = resolve(process.argv[2] || checkout);
 process.env.REX_SESSION ||= process.env.REX_BLOCK || '';
+if (!process.env.REX_BLOCK) configureTerminal(process.env);
 const { startServer } = await import(pathToFileURL(resolve(checkout, 'dist-node/server.js')).href);
 // Own a fresh backend on an available port; leave existing viewers alone.
 const server = await startServer(repository, 0);

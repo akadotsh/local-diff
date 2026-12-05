@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { findRepository, startServer } from '../dist-node/server.js';
 import { pixelCommand } from '../dist-node/pixel.js';
 import { runViewer } from '../hosts/pixel/scripts/dev-session.mjs';
+import { configureTerminal } from '../hosts/pixel/dist/terminal.js';
 
 const run = promisify(execFile);
 let server;
@@ -20,6 +21,7 @@ try {
     const listed = JSON.parse((await run('rex', args)).stdout);
     if (!listed.blocks.some(item => item.block_id === block)) block = undefined;
   }
+  if (!block) configureTerminal(process.env);
   // A fresh port always serves this checkout, never an older installed local-diff server.
   const token = randomUUID();
   server = await startServer(findRepository(), 0, token);
