@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, unlinkSync 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { compareVersions, detectInstallation, installedVersion, latestVersion, run, upgrade } from '../src/upgrade.js';
+import { compareVersions, detectInstallation, installedVersion, latestVersion, pathExecutables, run, upgrade } from '../src/upgrade.js';
 
 test('semantic version precedence and validation', () => {
   for (const [a, b] of [['1.10.0', '1.9.0'], ['2.0.0', '1.99.0'], ['1.0.0', '1.0.0-rc.1'], ['1.0.0-rc.10', '1.0.0-rc.2'], ['1.0.0-a', '1.0.0-1'], ['1.0.0-a.1', '1.0.0-a']]) {
@@ -18,10 +18,11 @@ test('semantic version precedence and validation', () => {
 test('global ownership uses real package and executable paths', t => {
   const dir = mkdtempSync(join(tmpdir(), 'local-diff-upgrade-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const root = join(dir, 'node_modules/local-diff'), bin = join(dir, 'bin'), cli = join(root, 'dist-node/cli.js');
+  const root = join(dir, 'node_modules/@akadotsh/local-diff'), bin = join(dir, 'bin'), cli = join(root, 'dist-node/cli.js');
   mkdirSync(join(root, 'dist-node'), { recursive: true }); mkdirSync(bin);
-  writeFileSync(cli, ''); symlinkSync(cli, join(bin, 'local-diff'));
+  writeFileSync(cli, '', { mode: 0o755 }); symlinkSync(cli, join(bin, 'local-diff'));
   const paths = [join(bin, 'local-diff')];
+  assert.deepEqual(pathExecutables(bin), paths);
   const managerRun = (owner: string) => (command: string, args: string[]) => {
     if (command !== owner) throw new Error('missing');
     return args[0] === 'root' ? join(dir, 'node_modules') : args[0] === 'prefix' ? dir : bin;
@@ -33,7 +34,7 @@ test('global ownership uses real package and executable paths', t => {
   assert.throws(() => detectInstallation(root, cli, [...paths, other], managerRun('npm')), /conflicting/);
   assert.throws(() => detectInstallation(root, other, paths, managerRun('npm')), /Unsupported/);
   unlinkSync(paths[0]);
-  writeFileSync(paths[0], '#!/bin/sh\nexec node "$basedir/../node_modules/local-diff/dist-node/cli.js" "$@"\n');
+  writeFileSync(paths[0], '#!/bin/sh\nexec node "$basedir/../node_modules/@akadotsh/local-diff/dist-node/cli.js" "$@"\n');
   assert.equal(detectInstallation(root, cli, paths, managerRun('pnpm')), 'pnpm');
   mkdirSync(join(root, '.git'));
   assert.throws(() => detectInstallation(root, cli, paths, managerRun('npm')), /development/);
@@ -41,8 +42,11 @@ test('global ownership uses real package and executable paths', t => {
 
 test('registry failures, invalid responses, and stable release', async () => {
   const request = (response: Response) => (async () => response) as typeof fetch;
-  assert.equal(await latestVersion(request(Response.json({ name: 'local-diff', version: '1.2.3' }))), '1.2.3');
-  for (const response of [new Response('', { status: 503 }), new Response('invalid'), Response.json({ version: '1.2.3' }), Response.json({ name: 'local-diff', version: '1.2.3-beta' })]) await assert.rejects(latestVersion(request(response)), /Cannot check npm/);
+  assert.equal(await latestVersion(async url => {
+    assert.equal(url, 'https://registry.npmjs.org/@akadotsh/local-diff/latest');
+    return Response.json({ name: '@akadotsh/local-diff', version: '1.2.3' });
+  }), '1.2.3');
+  for (const response of [new Response('', { status: 503 }), new Response('invalid'), Response.json({ version: '1.2.3' }), Response.json({ name: 'local-diff', version: '1.2.3' }), Response.json({ name: '@akadotsh/local-diff', version: '1.2.3-beta' })]) await assert.rejects(latestVersion(request(response)), /Cannot check npm/);
   await assert.rejects(latestVersion(async () => { throw new Error('offline'); }), /offline/);
 });
 
@@ -59,7 +63,7 @@ test('check, up-to-date, upgrades, failures, and verification never install real
   assert.equal(calls.length, 0); assert.match(logs.join('\n'), /already up to date/);
   for (const manager of ['npm', 'pnpm'] as const) {
     await upgrade(false, { ...deps, detect: () => manager });
-    assert.deepEqual(calls.at(-1), [manager, [manager === 'npm' ? 'install' : 'add', '-g', 'local-diff@latest']]);
+    assert.deepEqual(calls.at(-1), [manager, [manager === 'npm' ? 'install' : 'add', '-g', '@akadotsh/local-diff@latest']]);
   }
   assert.match(logs.at(-1)!, /Successfully upgraded to v2.0.0/);
   await assert.rejects(upgrade(false, { ...deps, execute: () => { throw new Error('permission denied'); } }), /permission denied/);

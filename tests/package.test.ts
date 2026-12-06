@@ -5,10 +5,12 @@ import { resolve } from 'node:path';
 
 test('publishes the local-diff command', async () => {
   const manifest = JSON.parse(await readFile(resolve('package.json'), 'utf8')) as {
+    name: string;
     bin: Record<string, string>;
     scripts: Record<string, string>;
     files: string[];
   };
+  assert.equal(manifest.name, '@akadotsh/local-diff');
   assert.deepEqual(manifest.bin, { 'local-diff': './dist-node/cli.js' });
   assert.equal(manifest.scripts.prepack, 'npm run build');
   assert.equal(manifest.scripts.prepublishOnly, 'npm run check && npm test');

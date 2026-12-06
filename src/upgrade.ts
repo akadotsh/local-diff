@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 declare const LOCAL_DIFF_VERSION: string;
 export const standaloneVersion = typeof LOCAL_DIFF_VERSION === 'undefined' ? undefined : LOCAL_DIFF_VERSION;
 
-const name = 'local-diff';
-const manual = 'Upgrade manually with npm install -g local-diff@latest or pnpm add -g local-diff@latest, using the manager that installed Local Diff.';
+const name = '@akadotsh/local-diff';
+const manual = 'Upgrade manually with npm install -g @akadotsh/local-diff@latest or pnpm add -g @akadotsh/local-diff@latest, using the manager that installed Local Diff.';
 export const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export function installedVersion(root = packageRoot): string {
   if (standaloneVersion !== undefined) return standaloneVersion;
@@ -59,7 +59,7 @@ function pointsToPackage(path: string, target: string): boolean {
 export function pathExecutables(path = process.env.PATH ?? ''): string[] {
   const paths: string[] = [];
   for (const dir of path.split(delimiter)) {
-    const candidate = resolve(dir || '.', name);
+    const candidate = resolve(dir || '.', 'local-diff');
     try { accessSync(candidate, constants.X_OK); paths.push(candidate); } catch {}
   }
   return paths;

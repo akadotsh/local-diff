@@ -25,13 +25,17 @@ rm -rf "$HOME/.local/share/local-diff"
 
 ### npm or pnpm
 
+Available on [npm](https://www.npmjs.com/package/@akadotsh/local-diff). The command is `local-diff`.
+
 Requires Node.js 22 or newer and Git. Allow install scripts for `@zenbu-labs/pixel` if your package manager blocks them.
 
 ```sh
-npm install -g local-diff --allow-scripts=@zenbu-labs/pixel
+npm install -g @akadotsh/local-diff --allow-scripts=@zenbu-labs/pixel
 # or
-pnpm add -g local-diff
+pnpm add -g @akadotsh/local-diff
 ```
+
+If you previously installed `rex-pierre-diffs`, remove it with `npm uninstall -g rex-pierre-diffs` or `pnpm remove -g rex-pierre-diffs`, using the manager that installed it, then install the package above. Use `local-diff` in place of `rex-pierre-diffs` or `rpd`.
 
 Run `local-diff upgrade` to update. To uninstall, remove the global package with the package manager you used.
 
