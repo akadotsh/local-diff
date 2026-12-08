@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { once } from 'node:events';
+import { FSWatcher } from 'chokidar';
 import { createApp, findRepository, getSnapshot, startServer } from '../src/server.js';
 
 let root: string;
@@ -208,6 +210,40 @@ describe('HTTP API', () => {
     } finally {
       if (previous === undefined) delete process.env.LOCAL_DIFF_DIST_DIR;
       else process.env.LOCAL_DIFF_DIST_DIR = previous;
+    }
+  });
+  test('keeps serving and refreshing files after native watchers run out of handles', async t => {
+    const watchers: FSWatcher[] = [];
+    const ready: Promise<unknown[]>[] = [];
+    const add = FSWatcher.prototype.add;
+    t.mock.method(FSWatcher.prototype, 'add', function (this: FSWatcher, ...args: Parameters<FSWatcher['add']>) {
+      if (args[0] === root) {
+        watchers.push(this);
+        ready.push(once(this, 'ready', { signal: AbortSignal.timeout(10000) }));
+      }
+      return add.call(this, ...args);
+    });
+    const server = await startServer(root, 0, 'test-token');
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === 'object');
+      const url = `http://127.0.0.1:${address.port}`;
+      await ready[0];
+      watchers[0].emit('error', Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+      assert.equal(watchers[0].closed, true);
+      assert.equal(watchers[1].options.usePolling, true);
+      await ready[1];
+      assert.equal((await fetch(url + '/api/status')).status, 200);
+      await fetch(url + '/api/files', { headers: authHeaders });
+      const changed = once(watchers[1], 'all', { signal: AbortSignal.timeout(10000) });
+      await writeFile(join(root, 'after-fallback.txt'), 'still watching\n');
+      await changed;
+      const listing = await (await fetch(url + '/api/files', { headers: authHeaders })).json() as { paths: string[] };
+      assert.ok(listing.paths.includes('after-fallback.txt'));
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      assert.equal(watchers[1]?.closed, true);
     }
   });
   test('starts a local HTTP server, serves authenticated diffs, and stops cleanly or on idle timeout', async t => {

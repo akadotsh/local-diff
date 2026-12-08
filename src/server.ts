@@ -420,7 +420,7 @@ export async function startServer(
     server.listen(port, '127.0.0.1', () => { server.off('error', onError); resolveListen(); });
   });
   resetIdleTimer();
-  const watcher = watch(canonicalRoot, { ignored: WATCH_IGNORED, ignoreInitial: true }).on('all', () => {
+  const refresh = () => {
     app.invalidateFiles();
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
@@ -431,7 +431,22 @@ export async function startServer(
         }
       }
     }, 250);
-  });
+  };
+  const startWatcher = (usePolling = false): ReturnType<typeof watch> => {
+    const current = watch(canonicalRoot, { ignored: WATCH_IGNORED, ignoreInitial: true, usePolling, interval: 1000, binaryInterval: 1000 });
+    current.on('all', refresh).on('error', error => {
+      if (current.closed) return;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!usePolling && (code === 'EMFILE' || code === 'ENOSPC')) {
+        console.error('[local-diff] File watcher limit reached; switching to polling.');
+        void current.close();
+        watcher = startWatcher(true);
+        refresh();
+      } else console.error('[local-diff] File watcher error:', error);
+    });
+    return current;
+  };
+  let watcher = startWatcher();
   const address = server.address() as AddressInfo;
   const infoPath = resolve(tmpdir(), `local-diff-${process.pid}.json`);
   try { await writeFile(infoPath, JSON.stringify({ root: canonicalRoot, port: address.port })); }
