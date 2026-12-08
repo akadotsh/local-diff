@@ -31,7 +31,7 @@ export function selectionContext(patch:string, selection:DiffSelection) {
     if(line.startsWith('\\'))continue;
     oldLine=0;newLine=0;
   }
-  const side=selection.side==='deletions'?'old':'new';
+  const side: 'old' | 'new' = selection.side==='deletions'?'old':'new';
   const lines=rows.filter(row=>{const lineNumber=side==='old'?row.old:row.next;return lineNumber>=selection.start&&lineNumber<=selection.end&&(side==='old'?row.oldSide:row.newSide)});
   return {filename,start:selection.start,end:selection.end,side,code:lines.map(line=>line.text).join('\n')};
 }

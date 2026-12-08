@@ -24,6 +24,7 @@ import {
 } from "../shared/review";
 import "./style.css";
 import type { ExplorerHandle } from "./Explorer";
+import { InlineAgentComposer } from "./InlineAgentComposer";
 import { QuickSwitcher, type QuickCommand } from "./QuickSwitcher";
 import { SelectMenu } from "./SelectMenu";
 import { SidebarResize } from "./SidebarResize";
@@ -49,11 +50,6 @@ const token =
   document.querySelector<HTMLMetaElement>('meta[name="review-token"]')
     ?.content || "";
 const authHeaders = { "x-review-token": token };
-const agentIcons: Record<string, string> = {
-  Codex: new URL("./assets/codex.svg", import.meta.url).href,
-  Claude: new URL("./assets/claude.svg", import.meta.url).href,
-  OpenCode: new URL("./assets/opencode.svg", import.meta.url).href,
-};
 const SCOPE_OPTIONS = [
   { value: "all", label: "All changes" },
   { value: "working", label: "Working tree" },
@@ -67,141 +63,6 @@ type Selection = {
 };
 type ThemePreference = "system" | "light" | "dark";
 type ThemeMode = Exclude<ThemePreference, "system">;
-
-function DiffInlineComposer({
-  repoRoot,
-  context,
-  onCopy,
-  onStatus,
-  onClose,
-}: {
-  repoRoot: string;
-  context: ReturnType<typeof selectionContext>;
-  onCopy: (text: string) => void;
-  onStatus: (status: string) => void;
-  onClose: () => void;
-}) {
-  const [question, setQuestion] = useState("");
-  const [targets, setTargets] = useState<{ id: string; label: string; agent: string }[]>([]);
-  const [target, setTarget] = useState(() => localStorage.getItem("rex-review-agent") || "");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setTargets([]);
-    fetch("/api/targets", { signal: controller.signal, headers: authHeaders })
-      .then(async r => {
-        const data = await r.json();
-        if (!r.ok) throw new Error(data.error || "Could not find agent panes");
-        return data;
-      })
-      .then(d => {
-        setTargets(d.blocks);
-        setTarget(current => d.blocks.some((block: { id: string }) => block.id === current) ? current : "");
-      })
-      .catch(error => {
-        if (!controller.signal.aborted) {
-          setTarget("");
-          onStatus(String(error));
-        }
-      });
-    return () => controller.abort();
-  }, [context, onStatus]);
-
-  const selectedAgent = targets.find(t => t.id === target)?.agent;
-  const agentName = selectedAgent === "Claude" ? "Claude Code" : selectedAgent;
-  const agentIcon = selectedAgent ? agentIcons[selectedAgent] : undefined;
-  const buildMessage = () => reviewMessage(repoRoot, context, question);
-
-  async function send() {
-    if (!targets.some(t => t.id === target)) return;
-    onStatus("Sending…");
-    try {
-      const r = await fetch("/api/send", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-review-token": token,
-        },
-        body: JSON.stringify({ blockId: target, message: buildMessage() }),
-      });
-      const result = await r.json();
-      if (!r.ok) throw new Error(result.error || "Delivery failed");
-      localStorage.setItem("rex-review-agent", target);
-      onStatus("Inserted into selected pane. It was not submitted.");
-      onClose();
-    } catch (e) {
-      onStatus(`Delivery failed: ${String(e)}`);
-    }
-  }
-
-  return (
-    <div
-      className={`inline-composer ${stylex.props(styles.inlineComposer).className}`}
-      role="region"
-      aria-label="Ask Agent about selected lines"
-      onKeyDown={e => {
-        if (e.key === "Escape") onClose();
-      }}
-    >
-      <div className={`composer-heading ${stylex.props(styles.composerHeading).className}`}>
-        <div className={`composer-title ${stylex.props(styles.composerTitle).className}`}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 7 4 4-4 4m8 0h6" /></svg>
-          <strong>Ask Agent</strong>
-          <span className={`composer-line-badge ${stylex.props(styles.composerLineBadge).className}`}>
-            L{context.start}
-            {context.end !== context.start ? `–${context.end}` : ""} · {context.side}
-          </span>
-        </div>
-        <button
-          type="button"
-          className={`composer-close ${stylex.props(styles.composerClose).className}`}
-          aria-label="Close composer"
-          onClick={onClose}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
-        </button>
-      </div>
-      <textarea
-        aria-label="Question for agent"
-        value={question}
-        onChange={e => setQuestion(e.target.value)}
-        placeholder="Ask about these lines…"
-        rows={3}
-      />
-      <div className={`composer-actions ${stylex.props(styles.composerActions).className}`}>
-        {targets.length > 0 && (
-          <div className={`composer-destination ${stylex.props(styles.composerDestination).className}`}>
-            <SelectMenu
-              ariaLabel="Target Rex pane"
-              title={targets.find(t => t.id === target)?.label || "Choose an agent pane"}
-              placeholder="Choose agent pane…"
-              value={target}
-              options={targets.map(t => ({ value: t.id, label: `${t.agent} · ${t.id.slice(-6)}` }))}
-              onChange={setTarget}
-              align="start"
-              variant="inline"
-              icon={<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3m6 0h4" /></svg>}
-            />
-          </div>
-        )}
-        <button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} onClick={() => onCopy(buildMessage())}>
-          Copy for agent
-        </button>
-        {targets.length > 0 && (
-          <button
-            className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`}
-            disabled={!targets.some(t => t.id === target)}
-            onClick={() => void send()}
-          >
-            {agentIcon && <img className={`agent-icon ${stylex.props(styles.agentIcon).className}`} src={agentIcon} alt="" width="16" height="16" />}
-            {agentName ? `Ask ${agentName}` : "Ask Agent"}
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10" /></svg>
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
 
 const FileDiffArticle = memo(function FileDiffArticle({
   index,
@@ -257,15 +118,18 @@ const FileDiffArticle = memo(function FileDiffArticle({
 
   const renderAnnotation = useCallback(() => (
     selectedContext ? (
-      <DiffInlineComposer
+      <InlineAgentComposer
+        token={token}
         repoRoot={repoRoot}
-        context={selectedContext}
-        onCopy={onCopy}
+        startLine={selectedContext.start}
+        endLine={selectedContext.end}
+        side={selectedContext.side}
+        buildMessage={question => reviewMessage(repoRoot, selectedContext, question)}
         onStatus={onStatus}
         onClose={onClearSelection}
       />
     ) : null
-  ), [selectedContext, repoRoot, onCopy, onStatus, onClearSelection]);
+  ), [selectedContext, repoRoot, onStatus, onClearSelection]);
 
   const renderHeaderFilenameSuffix = useCallback(() => (
     <button
@@ -826,6 +690,7 @@ function App() {
               ref={explorerRef}
               sidebar={explorerHost}
               token={token}
+              repoRoot={data?.root || ""}
               active={sidebarMode === "explorer"}
               theme={effectiveTheme}
               repoRevision={repoRevision}

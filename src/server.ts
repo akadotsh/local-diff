@@ -185,7 +185,58 @@ export async function repositoryFile(root: string, path: string) {
 
 type RexRunner = (args: string[]) => CommandResult | Promise<CommandResult>;
 
-async function agentPanes(session: string, rexCommand: RexRunner) {
+const AGENT_NAMES: Record<string, string> = {
+  agy: 'Antigravity',
+  antigravity: 'Antigravity',
+  'antigravity-cli': 'Antigravity',
+  codex: 'Codex',
+  claude: 'Claude',
+  'claude-code': 'Claude',
+  opencode: 'OpenCode',
+  gemini: 'Gemini',
+  'gemini-cli': 'Gemini',
+  aider: 'Aider',
+  amp: 'Amp',
+  goose: 'Goose',
+  'cursor-agent': 'Cursor Agent',
+  droid: 'Droid',
+};
+
+const AGENT_SCRIPT_PATTERNS: readonly [RegExp, string][] = [
+  [/(?:^|[\\/])antigravity-cli(?:[\\/]|$)/i, 'Antigravity'],
+  [/(?:^|[\\/])@anthropic-ai[\\/]claude-code(?:[\\/]|$)/i, 'Claude'],
+  [/(?:^|[\\/])@openai[\\/]codex(?:[\\/]|$)/i, 'Codex'],
+  [/(?:^|[\\/])@google[\\/]gemini-cli(?:[\\/]|$)/i, 'Gemini'],
+  [/(?:^|[\\/])@sourcegraph[\\/]amp(?:[\\/]|$)/i, 'Amp'],
+  [/(?:^|[\\/])opencode(?:[\\/.-]|$)/i, 'OpenCode'],
+  [/(?:^|[\\/])aider(?:[\\/.-]|$)/i, 'Aider'],
+];
+
+function commandBasename(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw) return undefined;
+  const token = raw.trim().split(/\s+/, 1)[0]?.replace(/^-+/, '');
+  if (!token) return undefined;
+  const base = token.split(/[\\/]/).filter(Boolean).pop()?.toLowerCase();
+  return base?.replace(/\.(?:[cm]?js|py|exe|cmd|bat)$/i, '');
+}
+
+function detectProcessAgent(proc: unknown): { agent: string; cwd?: string } | undefined {
+  if (!proc || typeof proc !== 'object') return undefined;
+  const record = proc as Record<string, unknown>;
+  const cwd = typeof record.cwd === 'string' ? record.cwd : undefined;
+  for (const field of [record.name, record.invoked_path, record.argv0, record.script, record.path]) {
+    const base = commandBasename(field);
+    if (base && Object.hasOwn(AGENT_NAMES, base)) return { agent: AGENT_NAMES[base], cwd };
+  }
+  if (typeof record.script === 'string') {
+    for (const [pattern, agent] of AGENT_SCRIPT_PATTERNS) {
+      if (pattern.test(record.script)) return { agent, cwd };
+    }
+  }
+  return undefined;
+}
+
+async function agentPanes(session: string, rexCommand: RexRunner, repoRoot?: string) {
   const listed = await rexCommand(['block', 'ls', '-s', session, '--json']);
   if (listed.error || listed.status !== 0) throw new Error(listed.stderr.trim() || listed.error?.message || 'Could not list Rex panes');
   const candidates = new Set<string>();
@@ -199,23 +250,56 @@ async function agentPanes(session: string, rexCommand: RexRunner) {
     }
   };
   visit(JSON.parse(listed.stdout));
-  // shortcut: generic node/python wrappers are not detected; extend detection when Rex exposes their agent command.
-  const names: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode', gemini: 'Gemini', aider: 'Aider', amp: 'Amp', goose: 'Goose', 'cursor-agent': 'Cursor Agent', droid: 'Droid' };
   const inspected = await Promise.all([...candidates].map(async id => {
     const result = await rexCommand(['block', 'call', '-s', session, '-b', id, 'process']);
     if (result.error || result.status !== 0) return undefined;
     try {
-      const { foreground } = JSON.parse(result.stdout);
-      const agent = typeof foreground?.name === 'string' && Object.hasOwn(names, foreground.name) ? names[foreground.name] : undefined;
-      if (!agent) return undefined;
-      const cwd = typeof foreground.cwd === 'string' ? foreground.cwd.split(/[\\/]/).filter(Boolean).pop() : undefined;
-      return { id, agent, label: cwd ? `${agent} · ${cwd}` : agent };
+      const parsed = JSON.parse(result.stdout) as { foreground?: Record<string, unknown>; ancestors?: unknown[] };
+      const chain = [parsed.foreground, ...(Array.isArray(parsed.ancestors) ? parsed.ancestors : [])];
+      let matched: { agent: string; cwd?: string } | undefined;
+      for (const entry of chain) {
+        matched = detectProcessAgent(entry);
+        if (matched) break;
+      }
+      try {
+        const status = await rexCommand(['block', 'call', '-s', session, '-b', id, 'program_status']);
+        if (!status.error && status.status === 0) {
+          const { records } = JSON.parse(status.stdout);
+          for (const record of Array.isArray(records) ? records : []) {
+            const app = record?.effective_app ?? record?.app;
+            if (typeof app !== 'string' || !Object.hasOwn(AGENT_NAMES, app.toLowerCase())) continue;
+            if (!['idle', 'working', 'blocked'].includes(record.state)) continue;
+            const owner = record.owner;
+            if (!owner || !Number.isInteger(owner.pid) || typeof owner.name !== 'string') continue;
+            const process = chain.find(entry => entry && typeof entry === 'object'
+              && (entry as Record<string, unknown>).pid === owner.pid
+              && (entry as Record<string, unknown>).name === owner.name) as Record<string, unknown> | undefined;
+            if (!process) continue;
+            matched = { agent: AGENT_NAMES[app.toLowerCase()], cwd: typeof process.cwd === 'string' ? process.cwd : undefined };
+            break;
+          }
+        }
+      } catch {
+        /* Older Rex servers may not support program status; keep process detection. */
+      }
+      if (!matched) return undefined;
+      const rawCwd = matched.cwd ?? (typeof parsed.foreground?.cwd === 'string' ? parsed.foreground.cwd : undefined);
+      const inRepo = Boolean(repoRoot && rawCwd && (rawCwd === repoRoot || rawCwd.startsWith(repoRoot + sep)));
+      const folder = rawCwd?.split(/[\\/]/).filter(Boolean).pop();
+      return {
+        id,
+        agent: matched.agent,
+        label: folder ? `${matched.agent} · ${folder}` : matched.agent,
+        ...(inRepo ? { inRepo: true as const } : {}),
+      };
     } catch {
       /* A pane may exit while its process is being inspected. */
       return undefined;
     }
   }));
-  return inspected.filter((block): block is { id: string; label: string; agent: string } => block !== undefined);
+  const blocks = inspected.filter((block): block is { id: string; label: string; agent: string; inRepo?: true } => block !== undefined);
+  blocks.sort((a, b) => Number(Boolean(b.inRepo)) - Number(Boolean(a.inRepo)));
+  return blocks;
 }
 
 function isLoopbackHost(rawHost: string) {
@@ -332,7 +416,7 @@ export function createApp(
       if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
       const rexSession = process.env.REX_SESSION;
       if (!rexSession) return Response.json({ blocks: [] });
-      try { return Response.json({ blocks: await agentPanes(rexSession, rexCommand) }); }
+      try { return Response.json({ blocks: await agentPanes(rexSession, rexCommand, canonicalRoot) }); }
       catch (error) { return Response.json({ error: String(error) }, { status: 502 }); }
     }
     if (url.pathname === '/api/send' && req.method === 'POST') {
@@ -343,7 +427,7 @@ export function createApp(
         const { blockId, message } = await req.json() as { blockId?: unknown; message?: unknown };
         if (typeof blockId !== 'string' || typeof message !== 'string' || !message.trim() || message.length > 30000) return new Response('Invalid destination or message', { status: 400 });
         let blocks: Awaited<ReturnType<typeof agentPanes>>;
-        try { blocks = await agentPanes(rexSession, rexCommand); }
+        try { blocks = await agentPanes(rexSession, rexCommand, canonicalRoot); }
         catch (error) { return Response.json({ error: String(error) }, { status: 502 }); }
         if (!blocks.some(block => block.id === blockId)) return Response.json({ error: 'Selected pane is no longer running a recognized coding agent in this Rex session' }, { status: 403 });
         const result = await rexCommand(['send', '-s', rexSession, '-b', blockId, message]);

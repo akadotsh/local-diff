@@ -199,6 +199,107 @@ describe('HTTP API', () => {
       assert.deepEqual(await (await app(new Request('http://localhost/api/targets', { headers: authHeaders }))).json(), { blocks: [] });
     } finally { if (previous === undefined) delete process.env.REX_SESSION; else process.env.REX_SESSION = previous; }
   });
+  test('detects agy, node-wrapped agents, and busy agents running subcommands while prioritizing current repo panes', async () => {
+    const previous = process.env.REX_SESSION;
+    process.env.REX_SESSION = 'session:test';
+    const rootName = root.split(/[\\/]/).filter(Boolean).pop();
+    const fake = (args: string[]) => {
+      if (args[1] === 'ls') {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            blocks: [
+              { block_id: 'block:other-codex' },
+              { block_id: 'block:local-agy' },
+              { block_id: 'block:busy-claude' },
+              { block_id: 'block:node-gemini' },
+            ],
+          }),
+          stderr: '',
+        };
+      }
+      const id = args[args.indexOf('-b') + 1];
+      const byId: Record<string, unknown> = {
+        'block:other-codex': { foreground: { name: 'codex', cwd: '/work/other-repo' } },
+        'block:local-agy': { foreground: { name: 'agy', path: '/Users/dev/.local/bin/agy', cwd: root } },
+        'block:busy-claude': {
+          foreground: { name: 'git', cwd: '/work/other-repo' },
+          ancestors: [{ name: 'claude', cwd: '/work/other-repo' }, { name: 'zsh' }],
+        },
+        'block:node-gemini': {
+          foreground: {
+            name: 'node',
+            script: '/opt/homebrew/lib/node_modules/@google/gemini-cli/dist/index.js',
+            cwd: '/work/other-repo',
+          },
+        },
+      };
+      return { status: 0, stdout: JSON.stringify(byId[id] ?? {}), stderr: '' };
+    };
+    try {
+      const app = createApp(root, 'test-token', join(root, 'review.json'), new Set(), fake);
+      const targets = await app(new Request('http://localhost/api/targets', { headers: authHeaders }));
+      assert.deepEqual(await targets.json(), {
+        blocks: [
+          { id: 'block:local-agy', agent: 'Antigravity', label: `Antigravity · ${rootName}`, inRepo: true },
+          { id: 'block:other-codex', agent: 'Codex', label: 'Codex · other-repo' },
+          { id: 'block:busy-claude', agent: 'Claude', label: 'Claude · other-repo' },
+          { id: 'block:node-gemini', agent: 'Gemini', label: 'Gemini · other-repo' },
+        ],
+      });
+    } finally {
+      if (previous === undefined) delete process.env.REX_SESSION;
+      else process.env.REX_SESSION = previous;
+    }
+  });
+  test('uses live reported app identities and falls back to process detection for unusable status', async () => {
+    const previous = process.env.REX_SESSION;
+    process.env.REX_SESSION = 'session:test';
+    const owner = { pid: 42, name: 'node' };
+    const live = { state: 'working', app: 'antigravity-cli', owner };
+    const cases = [
+      { record: live, expected: 'Antigravity' },
+      { record: { ...live, state: 'idle' }, expected: 'Antigravity' },
+      { record: { ...live, state: 'blocked', app: undefined, effective_app: 'claude-code' }, expected: 'Claude' },
+      { record: { ...live, state: 'done' }, expected: 'Codex' },
+      { record: { ...live, state: 'error' }, expected: 'Codex' },
+      { record: { ...live, app: 'unknown' }, expected: 'Codex' },
+      { record: { ...live, app: '__proto__' }, expected: 'Codex' },
+      { record: { ...live, owner: undefined }, expected: 'Codex' },
+      { record: { ...live, owner: { ...owner, pid: 99 } }, expected: 'Codex' },
+      { record: { ...live, owner: { ...owner, name: 'zsh' } }, expected: 'Codex' },
+      { record: null, expected: 'Codex' },
+      { stdout: '{', expected: 'Codex' },
+      { stdout: '{}', expected: 'Codex' },
+      { status: 1, expected: 'Codex' },
+      { throws: true, expected: 'Codex' },
+      { record: live, unknownProcess: true, expected: 'Antigravity' },
+      { record: { ...live, owner: { ...owner, pid: 99 } }, unknownProcess: true, expected: undefined },
+    ];
+    try {
+      for (const scenario of cases) {
+        const fake = (args: string[]) => {
+          if (args[1] === 'ls') return { status: 0, stdout: JSON.stringify({ blocks: [{ block_id: 'block:agent' }] }), stderr: '' };
+          if (args.at(-1) === 'program_status') {
+            if (scenario.throws) throw new Error('Status unavailable');
+            return { status: scenario.status ?? 0, stdout: scenario.stdout ?? JSON.stringify({ records: [scenario.record] }), stderr: '' };
+          }
+          return { status: 0, stdout: JSON.stringify({
+            foreground: { pid: 43, name: 'git', cwd: '/work/project' },
+            ancestors: [{ ...owner, cwd: '/work/project', script: scenario.unknownProcess ? undefined : '/opt/node_modules/@openai/codex/bin/codex.js' }],
+          }), stderr: '' };
+        };
+        const app = createApp(root, 'test-token', join(root, 'review.json'), new Set(), fake);
+        const response = await app(new Request('http://localhost/api/targets', { headers: authHeaders }));
+        assert.deepEqual(await response.json(), { blocks: scenario.expected ? [
+          { id: 'block:agent', agent: scenario.expected, label: `${scenario.expected} · project` },
+        ] : [] }, JSON.stringify(scenario));
+      }
+    } finally {
+      if (previous === undefined) delete process.env.REX_SESSION;
+      else process.env.REX_SESSION = previous;
+    }
+  });
   test('returns a helpful response when the frontend has not been built', async () => {
     const previous = process.env.LOCAL_DIFF_DIST_DIR;
     process.env.LOCAL_DIFF_DIST_DIR = join(root, 'missing-dist');

@@ -134,11 +134,23 @@ export const styles = stylex.create({
     minWidth: "0",
     maxWidth: "100%",
     minHeight: "28px",
-    padding: "3px 7px",
-    borderColor: "transparent",
-    backgroundColor: "transparent",
+    padding: "3px 8px",
+    borderColor: {
+      default: "var(--border)",
+      ":hover": {
+        default: null,
+        "@media (hover: hover) and (pointer: fine)": "var(--outline-border)"
+      }
+    },
+    backgroundColor: {
+      default: "var(--surface-raised)",
+      ":hover": {
+        default: null,
+        "@media (hover: hover) and (pointer: fine)": "var(--control)"
+      }
+    },
     color: "var(--text-secondary)",
-    fontSize: "11px"
+    fontSize: "11.5px"
   },
   selectTriggerLabel: {
     overflow: "hidden",
@@ -228,7 +240,7 @@ export const styles = stylex.create({
     textAlign: "center",
     borderRadius: "5px",
     padding: "0 5px",
-    background: "var(--selected)",
+    backgroundColor: "var(--selected)",
     color: "var(--text-secondary)",
     fontSize: "11px",
     fontVariantNumeric: "tabular-nums"
@@ -243,7 +255,7 @@ export const styles = stylex.create({
     width: "28px",
     minHeight: "28px",
     padding: "4px",
-    background: "transparent",
+    backgroundColor: "transparent",
     borderColor: "transparent",
     color: "var(--text-secondary)"
   },
@@ -254,7 +266,7 @@ export const styles = stylex.create({
     width: "28px",
     minHeight: "28px",
     padding: "4px",
-    background: "transparent",
+    backgroundColor: "transparent",
     borderColor: "transparent",
     color: "var(--text-secondary)"
   },
@@ -297,7 +309,7 @@ export const styles = stylex.create({
     width: "5px",
     height: "5px",
     borderRadius: "50%",
-    background: "#94bda0",
+    backgroundColor: "#94bda0",
     flex: "none"
   },
   sidebarSettings: {
@@ -311,7 +323,7 @@ export const styles = stylex.create({
     minHeight: "var(--settings-control-size)",
     padding: "5px",
     borderColor: "transparent",
-    background: "transparent",
+    backgroundColor: "transparent",
     color: "var(--muted)"
   },
   settingsDialog: {
@@ -357,7 +369,7 @@ export const styles = stylex.create({
     minHeight: "30px",
     padding: "5px",
     borderColor: "transparent",
-    background: "transparent",
+    backgroundColor: "transparent",
     color: "var(--muted)"
   },
   settingsDialogBody: {
@@ -470,7 +482,9 @@ export const styles = stylex.create({
     flex: "none",
     width: "16px",
     height: "16px",
-    border: "1px solid #777780",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "#777780",
     borderRadius: "50%",
     color: "#19191b"
   },
@@ -567,15 +581,15 @@ export const styles = stylex.create({
     borderRadius: "4px"
   },
   themeSwatchDark: {
-    background: "#19191b",
+    backgroundColor: "#19191b",
     color: "#a5a5af"
   },
   themeSwatchLight: {
-    background: "#f4f4f6",
+    backgroundColor: "#f4f4f6",
     color: "#73737c"
   },
   themeSwatchSystem: {
-    background: "linear-gradient(90deg, #19191b 0 50%, #f4f4f6 50%)",
+    backgroundImage: "linear-gradient(90deg, #19191b 0 50%, #f4f4f6 50%)",
     color: "#8e8e98"
   },
   themeChoiceLabel: {
@@ -634,7 +648,9 @@ export const styles = stylex.create({
   },
   reviewNotes: {
     padding: "9px 18px",
-    borderBottom: "1px solid var(--border)",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--border)",
     flexShrink: "0",
     color: "var(--muted)",
     fontSize: "12px"
@@ -655,18 +671,20 @@ export const styles = stylex.create({
     width: "48px",
     height: "48px",
     marginBottom: "17px",
-    border: "1px solid var(--border)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--border)",
     borderRadius: "13px",
-    background: "var(--hover)",
+    backgroundColor: "var(--hover)",
     color: "var(--text-secondary)",
     boxShadow: "0 2px 5px #0002"
   },
   collapsedDiff: {
     width: "100%",
     padding: "12px 18px",
-    border: "0",
+    borderWidth: "0",
     borderRadius: "0",
-    background: "var(--surface)",
+    backgroundColor: "var(--surface)",
     textAlign: "left",
     color: "var(--muted)"
   },
@@ -676,10 +694,12 @@ export const styles = stylex.create({
     bottom: "16px",
     right: "16px",
     maxWidth: "calc(100% - 32px)",
-    border: "1px solid var(--outline-border)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)",
     borderRadius: "8px",
     padding: "10px 14px",
-    background: "var(--surface-raised)",
+    backgroundColor: "var(--surface-raised)",
     boxShadow: "0 6px 24px #0003",
     fontSize: "12px"
   },
@@ -695,27 +715,36 @@ export const styles = stylex.create({
     marginLeft: "4px",
     padding: "5px",
     borderColor: "transparent",
-    background: "transparent",
+    backgroundColor: "transparent",
     color: "var(--muted)",
     verticalAlign: "middle"
   },
   inlineComposer: {
+    maxWidth: "680px",
     margin: {
       default: "10px 14px 14px",
       "@media (max-width: 480px)": "8px"
     },
-    border: "1px solid var(--outline-border)",
-    borderRadius: "9px",
-    background: "var(--composer-bg)",
-    boxShadow: "0 2px 8px #0002",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: {
+      default: "var(--outline-border)",
+      ":focus-within": "var(--composer-focus-border)"
+    },
+    borderRadius: "10px",
+    backgroundColor: "var(--composer-bg)",
+    boxShadow: "var(--composer-shadow)",
     color: "var(--text)",
-    font: "13px/1.5 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+    fontSize: "13px",
+    lineHeight: "1.5",
     whiteSpace: "normal",
     overflowWrap: "anywhere",
     overflow: "hidden",
+    transformOrigin: "top left",
     transition: {
       default: null,
-      "@media (prefers-reduced-motion: no-preference)": "opacity 180ms var(--ease-out), transform 180ms var(--ease-out)"
+      "@media (prefers-reduced-motion: no-preference)": "opacity 160ms var(--ease-out), transform 160ms var(--ease-out), border-color 140ms ease"
     }
   },
   composerHeading: {
@@ -723,7 +752,7 @@ export const styles = stylex.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: "8px",
-    padding: "10px 12px 0 14px",
+    padding: "9px 10px 2px 14px",
     paddingLeft: {
       default: null,
       "@media (max-width: 480px)": "12px"
@@ -732,17 +761,32 @@ export const styles = stylex.create({
   composerTitle: {
     display: "flex",
     alignItems: "center",
-    gap: "8px",
+    gap: "7px",
     minWidth: "0"
   },
   composerLineBadge: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "5px",
     marginLeft: "2px",
-    padding: "1px 5px",
-    border: "1px solid var(--border)",
-    borderRadius: "4px",
-    color: "var(--muted)",
-    font: "10px/1.5 ui-monospace, SFMono-Regular, monospace",
+    padding: "1px 6px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--border)",
+    borderRadius: "5px",
+    backgroundColor: "var(--surface-inset)",
+    color: "var(--text-secondary)",
+    fontFamily: "ui-monospace, SFMono-Regular, monospace",
+    fontSize: "10.5px",
+    lineHeight: "1.45",
+    fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap"
+  },
+  composerLineSideNew: {
+    color: "light-dark(#3b724b, #94bda0)"
+  },
+  composerLineSideOld: {
+    color: "light-dark(#9e474d, #d69397)"
   },
   composerClose: {
     display: "grid",
@@ -751,25 +795,35 @@ export const styles = stylex.create({
     padding: "4px",
     width: "24px",
     minHeight: "24px",
-    border: "0",
-    background: "transparent",
-    color: "var(--muted)"
+    borderWidth: "0",
+    borderColor: "transparent",
+    borderRadius: "6px",
+    backgroundColor: {
+      default: "transparent",
+      ":hover": {
+        default: null,
+        "@media (hover: hover) and (pointer: fine)": "var(--hover)"
+      }
+    },
+    color: {
+      default: "var(--muted)",
+      ":hover": {
+        default: null,
+        "@media (hover: hover) and (pointer: fine)": "var(--text)"
+      }
+    }
   },
   composerActions: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: {
-      default: "12px",
-      "@media (max-width: 480px)": "8px"
-    },
-    padding: "8px 10px",
-    borderTop: "1px solid var(--border)",
-    background: "var(--composer-footer)",
-    flexWrap: {
-      default: null,
-      "@media (max-width: 480px)": "wrap"
-    }
+    gap: "8px",
+    padding: "7px 10px",
+    borderTopWidth: "1px",
+    borderTopStyle: "solid",
+    borderTopColor: "var(--border)",
+    backgroundColor: "var(--composer-footer)",
+    flexWrap: "wrap"
   },
   composerDestination: {
     display: "flex",
@@ -777,41 +831,131 @@ export const styles = stylex.create({
     gap: "6px",
     minWidth: "0",
     maxWidth: {
-      default: "65%",
+      default: "55%",
       "@media (max-width: 480px)": "100%"
     },
     flex: {
-      default: null,
+      default: "0 1 auto",
       "@media (max-width: 480px)": "1 1 140px"
     }
+  },
+  composerShortcutHint: {
+    display: {
+      default: "inline-flex",
+      "@media (max-width: 480px)": "none"
+    },
+    alignItems: "center",
+    gap: "5px",
+    paddingLeft: "4px",
+    color: "var(--muted)",
+    fontSize: "11px",
+    whiteSpace: "nowrap"
+  },
+  composerButtonGroup: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    marginLeft: "auto"
+  },
+  composerSecondaryButton: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    flex: "none",
+    gap: "6px",
+    minHeight: "28px",
+    padding: "4px 10px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: {
+      default: "var(--border)",
+      ":hover": {
+        default: null,
+        "@media (hover: hover) and (pointer: fine)": "var(--outline-border)"
+      }
+    },
+    borderRadius: "6px",
+    backgroundColor: {
+      default: "transparent",
+      ":hover": {
+        default: null,
+        "@media (hover: hover) and (pointer: fine)": "var(--hover)"
+      }
+    },
+    color: {
+      default: "var(--text-secondary)",
+      ":hover": {
+        default: null,
+        "@media (hover: hover) and (pointer: fine)": "var(--text)"
+      }
+    },
+    fontSize: "11.5px",
+    fontWeight: "500",
+    whiteSpace: "nowrap"
+  },
+  composerSecondaryButtonCopied: {
+    color: "light-dark(#3b724b, #94bda0)",
+    borderColor: "color-mix(in srgb, light-dark(#3b724b, #94bda0) 35%, var(--border))"
   },
   askAgentButton: {
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
     flex: "none",
-    gap: "7px",
-    minWidth: "112px",
+    gap: "6px",
     minHeight: "28px",
-    padding: "4px 9px",
-    borderColor: "var(--border)",
-    borderRadius: "5px",
-    background: "var(--primary-button-bg)",
-    color: "var(--primary-button-text)",
-    fontSize: "11px",
+    padding: "4px 11px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: {
+      default: "transparent",
+      ":disabled": "var(--border)"
+    },
+    borderRadius: "6px",
+    backgroundColor: {
+      default: "var(--primary-button-bg)",
+      ":hover": {
+        default: null,
+        "@media (hover: hover) and (pointer: fine)": "var(--primary-button-hover)"
+      },
+      ":disabled": "var(--selected)"
+    },
+    color: {
+      default: "var(--primary-button-text)",
+      ":disabled": "var(--muted)"
+    },
+    opacity: {
+      default: "1",
+      ":disabled": "1"
+    },
+    fontSize: "11.5px",
     fontWeight: "600",
     whiteSpace: "nowrap",
-    boxShadow: "0 1px 2px #0002",
-    marginLeft: {
-      default: null,
-      "@media (max-width: 480px)": "auto"
+    boxShadow: {
+      default: "0 1px 2px #0002",
+      ":disabled": "none"
     }
+  },
+  composerNotice: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    padding: "7px 14px 9px",
+    borderTopWidth: "1px",
+    borderTopStyle: "solid",
+    borderTopColor: "var(--border)",
+    backgroundColor: "var(--surface-inset)",
+    color: "var(--text-secondary)",
+    fontSize: "11.5px"
   },
   agentIcon: {
     colorScheme: "light",
     display: "block",
-    width: "14px",
-    height: "14px",
+    width: "20px",
+    height: "20px",
+    padding: "2px",
+    borderRadius: "4px",
+    backgroundColor: "#fff",
     objectFit: "contain",
     flexShrink: "0"
   },
@@ -855,8 +999,10 @@ export const styles = stylex.create({
     gap: "3px",
     padding: "3px 6px",
     overflowX: "auto",
-    borderBottom: "1px solid var(--border)",
-    background: "var(--surface)"
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--border)",
+    backgroundColor: "var(--surface)"
   },
   explorerTab: {
     display: "flex",
@@ -865,9 +1011,11 @@ export const styles = stylex.create({
     width: "fit-content",
     minWidth: "0",
     maxWidth: "180px",
-    border: "1px solid transparent",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "transparent",
     borderRadius: "5px",
-    background: "transparent"
+    backgroundColor: "transparent"
   },
   explorerTabSelect: {
     flex: "0 1 auto",
@@ -877,16 +1025,16 @@ export const styles = stylex.create({
     whiteSpace: "nowrap",
     minHeight: "26px",
     padding: "0 4px 0 8px",
-    border: "0",
+    borderWidth: "0",
     borderRadius: "4px",
-    background: "transparent",
+    backgroundColor: "transparent",
     color: "var(--muted)",
     fontSize: "12px",
     cursor: "pointer"
   },
   explorerTabActive: {
     borderColor: "var(--border)",
-    background: "var(--selected)"
+    backgroundColor: "var(--selected)"
   },
   explorerTabLabelActive: {
     color: "var(--text)"
@@ -899,10 +1047,10 @@ export const styles = stylex.create({
     marginRight: "3px",
     minHeight: "0",
     flexShrink: "0",
-    border: "0",
+    borderWidth: "0",
     borderRadius: "4px",
     padding: "0",
-    background: "transparent",
+    backgroundColor: "transparent",
     color: "var(--muted)",
     opacity: "0",
     cursor: "pointer",
@@ -938,7 +1086,9 @@ export const styles = stylex.create({
     alignItems: "center",
     gap: "10px",
     padding: "8px 16px",
-    borderBottom: "1px solid var(--border)",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--border)",
     color: "var(--muted)",
     fontSize: "12px"
   },
@@ -948,7 +1098,9 @@ export const styles = stylex.create({
     alignItems: "center",
     gap: "10px",
     padding: "8px 16px",
-    borderBottom: "1px solid var(--border)",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--border)",
     color: "var(--muted)",
     fontSize: "12px"
   },

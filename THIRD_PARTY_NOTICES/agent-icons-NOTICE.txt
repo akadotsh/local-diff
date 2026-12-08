@@ -3,6 +3,7 @@ Agent identification icons
 Claude: https://claude.com/icon.svg
 OpenAI (used to identify Codex): https://openai.com/favicon.svg
 OpenCode: https://opencode.ai/brand/files/opencode-logo-light.svg
+Antigravity: https://antigravity.google/favicon.svg
 
 These assets were obtained from the respective official websites. The logos
 and trademarks belong to their respective owners and identify the selected

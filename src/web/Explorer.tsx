@@ -8,7 +8,7 @@ import { File, Virtualizer } from "@pierre/diffs/react";
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import { prepareFileTreeInput, type GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
-import { SelectMenu } from "./SelectMenu";
+import { InlineAgentComposer } from "./InlineAgentComposer";
 import { fetchRepoListing, type RepoListing } from "./repoFiles";
 
 type Listing = RepoListing;
@@ -28,98 +28,18 @@ const fileOptions = (theme: "dark" | "light", onPostRender: (node: HTMLElement) 
   unsafeCSS: `:host { --diffs-bg: ${editorBackground(theme)}; } [data-code] { scrollbar-width: none; } [data-code]::-webkit-scrollbar { display: none; }`,
 });
 
-function ExplorerInlineComposer({
-  selected,
-  contents,
-  selectedLines,
-  token,
-  onClose,
-}: {
-  selected: string;
-  contents: string;
-  selectedLines: SelectedLineRange;
-  token: string;
-  onClose: () => void;
-}) {
-  const [question, setQuestion] = useState("");
-  const [targets, setTargets] = useState<{ id: string; label: string; agent: string }[]>([]);
-  const [target, setTarget] = useState("");
-  const [messageStatus, setMessageStatus] = useState("");
-  const [copyFallback, setCopyFallback] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch("/api/targets", { signal: controller.signal, headers: { "x-review-token": token } })
-      .then(async response => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Could not find agent panes");
-        return data.blocks as typeof targets;
-      })
-      .then(blocks => {
-        setTargets(blocks);
-        setTarget(current => blocks.some(block => block.id === current) ? current : "");
-      })
-      .catch(error => { if (!controller.signal.aborted) setMessageStatus(String(error.message)); });
-    return () => controller.abort();
-  }, [selectedLines, token]);
-
-  async function sendToAgent(copyOnly = false) {
-    if (!copyOnly && !target) return;
-    const code = contents.split("\n").slice(selectedLines.start - 1, selectedLines.end).join("\n");
-    const body = `Please review this selected code context.\nFile: ${selected}\nLines: ${selectedLines.start}${selectedLines.end === selectedLines.start ? "" : `–${selectedLines.end}`}\n\n\`\`\`\n${code}\n\`\`\`${question.trim() ? `\n\nQuestion: ${question.trim()}` : ""}`;
-    if (copyOnly) {
-      try { await navigator.clipboard.writeText(body); setCopyFallback(""); setMessageStatus("Copied to clipboard. Paste into your agent."); }
-      catch { setCopyFallback(body); setMessageStatus("Clipboard unavailable. Select and copy the context below."); }
-      return;
-    }
-    setMessageStatus("Sending…");
-    try {
-      const response = await fetch("/api/send", { method: "POST", headers: { "content-type": "application/json", "x-review-token": token }, body: JSON.stringify({ blockId: target, message: body }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Delivery failed");
-      setQuestion("");
-      onClose();
-    } catch (error) { setMessageStatus(String(error)); }
-  }
-
-  return (
-    <div className={`inline-composer ${stylex.props(styles.inlineComposer).className}`} role="region" aria-label="Ask Agent about selected lines">
-      <div className={`composer-heading ${stylex.props(styles.composerHeading).className}`}>
-        <strong>Ask Agent · {selectedLines.start}{selectedLines.end !== selectedLines.start ? `–${selectedLines.end}` : ""}</strong>
-        <button className={`composer-close ${stylex.props(styles.composerClose).className}`} aria-label="Close composer" onClick={onClose}>×</button>
-      </div>
-      <textarea aria-label="Question for agent" value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask about these lines…" rows={3} />
-      <div className={`composer-actions ${stylex.props(styles.composerActions).className}`}>
-        {targets.length > 0 && (
-          <SelectMenu
-            ariaLabel="Target Rex pane"
-            placeholder="Choose agent pane…"
-            value={target}
-            options={targets.map(agent => ({ value: agent.id, label: `${agent.agent} · ${agent.id.slice(-6)}` }))}
-            onChange={setTarget}
-            align="start"
-            variant="inline"
-          />
-        )}
-        <button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} onClick={() => void sendToAgent(true)}>Copy for agent</button>
-        {targets.length > 0 && <button className={`ask-agent-button ${stylex.props(styles.askAgentButton).className}`} disabled={!targets.some(agent => agent.id === target)} onClick={() => void sendToAgent()}>Ask Agent</button>}
-      </div>
-      {messageStatus && <small>{messageStatus}</small>}
-      {copyFallback && <textarea aria-label="Context to copy" readOnly value={copyFallback} rows={6} onFocus={event => event.currentTarget.select()} />}
-    </div>
-  );
-}
-
 export type ExplorerHandle = { openFile: (path: string) => void; cycleTab: (direction: number) => void; closeTab: () => void };
 export const Explorer = forwardRef<ExplorerHandle, {
   sidebar: HTMLElement;
   token: string;
+  repoRoot?: string;
   active: boolean;
   theme: "dark" | "light";
   repoRevision: number;
   pendingFile?: string;
   onPendingFileHandled?: () => void;
   onSelect: () => void;
-}>(function Explorer({ sidebar, token, active, theme, repoRevision, pendingFile, onPendingFileHandled, onSelect }, ref) {
+}>(function Explorer({ sidebar, token, repoRoot, active, theme, repoRevision, pendingFile, onPendingFileHandled, onSelect }, ref) {
   const [listing, setListing] = useState<Listing>();
   const [error, setError] = useState("");
   const [tabState, setTabState] = useState<{ open: string[]; active?: string }>({ open: [] });
@@ -269,15 +189,19 @@ export const Explorer = forwardRef<ExplorerHandle, {
   const renderAnnotation = useCallback(
     (annotation: LineAnnotation) =>
       selected && displayed && selectedLines && annotation.lineNumber === selectedLines.end ? (
-        <ExplorerInlineComposer
-          selected={selected}
-          contents={displayed.contents}
-          selectedLines={selectedLines}
+        <InlineAgentComposer
           token={token}
+          repoRoot={repoRoot}
+          startLine={selectedLines.start}
+          endLine={selectedLines.end}
+          buildMessage={question => {
+            const code = displayed.contents.split("\n").slice(selectedLines.start - 1, selectedLines.end).join("\n");
+            return `Please review this selected code context.\nFile: ${selected}\nLines: ${selectedLines.start}${selectedLines.end === selectedLines.start ? "" : `–${selectedLines.end}`}\n\n\`\`\`\n${code}\n\`\`\`${question.trim() ? `\n\nQuestion: ${question.trim()}` : ""}`;
+          }}
           onClose={clearSelection}
         />
       ) : null,
-    [selected, displayed, selectedLines, token, clearSelection],
+    [selected, displayed, selectedLines, token, repoRoot, clearSelection],
   );
   return <>
     {createPortal(<div className={`explorer-sidebar ${stylex.props(styles.explorerSidebar).className}`} hidden={!active}>
