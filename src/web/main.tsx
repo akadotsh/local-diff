@@ -12,11 +12,12 @@ import React, {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { PatchDiff, Virtualizer } from "@pierre/diffs/react";
+import { PatchDiff, Virtualizer, WorkerPoolContextProvider } from "@pierre/diffs/react";
 import { activeArticle } from "./activeArticle";
-import { DEFAULT_VIRTUAL_FILE_METRICS, parsePatchFiles, type DiffLineAnnotation } from "@pierre/diffs";
+import { DEFAULT_VIRTUAL_FILE_METRICS, type DiffLineAnnotation } from "@pierre/diffs";
 import {
   patchFileName,
+  patchLineTotals,
   reviewMessage,
   selectionContext,
   type DiffSelection,
@@ -27,6 +28,15 @@ import { QuickSwitcher, type QuickCommand } from "./QuickSwitcher";
 import { SelectMenu } from "./SelectMenu";
 import { SidebarResize } from "./SidebarResize";
 import { compactViewportQuery, resolveDensity } from "./density";
+
+const workerPoolOptions = {
+  workerFactory: () => new Worker(new URL("@pierre/diffs/worker/worker.js", import.meta.url), { type: "module" }),
+  poolSize: typeof navigator !== "undefined" ? Math.max(2, Math.min(4, navigator.hardwareConcurrency || 2)) : 2,
+  mainThreadMaxCharacters: 20_000,
+};
+const workerHighlighterOptions = {
+  theme: { dark: "pierre-dark" as const, light: "pierre-light" as const },
+};
 
 const Explorer = lazy(() => import("./Explorer").then(m => ({ default: m.Explorer })));
 
@@ -411,33 +421,30 @@ function App() {
     fetch("/api/diff?mode=" + mode, { headers: authHeaders })
       .then((r) => r.json())
       .then(setData), [mode]);
+  const loadRef = useRef(load);
+  loadRef.current = load;
   useEffect(() => {
     void load();
+  }, [load]);
+  useEffect(() => {
     void fetch("/api/reviews", { headers: authHeaders })
       .then((r) => r.json())
       .then(setComments);
     const e = new EventSource("/events?token=" + encodeURIComponent(token));
     e.onmessage = () => {
-      void load();
+      void loadRef.current();
       setRepoRevision(value => value + 1);
     };
     return () => e.close();
-  }, [load]);
+  }, []);
   const { files, fileNames, totals } = useMemo(() => {
     const patch = data?.patch || "";
     const splitFiles: string[] = patch
       .split(/(?=^diff --git )/m)
       .filter((f: string) => f.startsWith("diff --git "));
     const names = splitFiles.map(raw => patchFileName(raw));
-    let added = 0;
-    let deleted = 0;
-    for (const file of parsePatchFiles(patch).flatMap(p => p.files)) {
-      for (const hunk of file.hunks) {
-        added += hunk.additionLines;
-        deleted += hunk.deletionLines;
-      }
-    }
-    return { files: splitFiles, fileNames: names, totals: { added, deleted } };
+    const totals = patchLineTotals(patch);
+    return { files: splitFiles, fileNames: names, totals };
   }, [data]);
   const visibleFiles = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -830,7 +837,7 @@ function App() {
         )}
       </main>
       {picker && (
-        <QuickSwitcher key={picker} mode={picker} token={token} changedFiles={fileNames} commands={commands} onFile={openQuickFile} onClose={() => setPicker(null)} />
+        <QuickSwitcher key={picker} mode={picker} token={token} repoRevision={repoRevision} changedFiles={fileNames} commands={commands} onFile={openQuickFile} onClose={() => setPicker(null)} />
       )}
       <dialog
         ref={sidebarSettingsDialogRef}
@@ -953,6 +960,8 @@ class ErrorBoundary extends React.Component<
 }
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
-    <App />
+    <WorkerPoolContextProvider poolOptions={workerPoolOptions} highlighterOptions={workerHighlighterOptions}>
+      <App />
+    </WorkerPoolContextProvider>
   </ErrorBoundary>,
 );

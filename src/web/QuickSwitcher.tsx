@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { styles } from "./styles";
-import { quickMatch } from "./quickMatch";
+import { quickMatchPrepared } from "./quickMatch";
+import { fetchRepoListing, type RepoListing } from "./repoFiles";
 
 export type QuickCommand = { label: string; shortcut?: string; status?: string; run: () => void };
 
-export function QuickSwitcher({ mode, token, changedFiles, commands, onFile, onClose }: {
+const MAX_RESULTS = 100;
+
+export function QuickSwitcher({ mode, token, repoRevision, changedFiles, commands, onFile, onClose }: {
   mode: "files" | "commands";
   token: string;
+  repoRevision: number;
   changedFiles: string[];
   commands: QuickCommand[];
   onFile: (path: string) => void;
@@ -17,7 +21,7 @@ export function QuickSwitcher({ mode, token, changedFiles, commands, onFile, onC
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
-  const [listing, setListing] = useState<{ paths: string[]; statuses: Record<string, string> }>();
+  const [listing, setListing] = useState<RepoListing>();
   const [error, setError] = useState("");
   useEffect(() => {
     const element = dialog.current;
@@ -27,29 +31,57 @@ export function QuickSwitcher({ mode, token, changedFiles, commands, onFile, onC
   }, []);
   useEffect(() => {
     if (mode !== "files") return;
-    const controller = new AbortController();
-    void fetch("/api/files", { signal: controller.signal, headers: { "x-review-token": token } })
-      .then(async response => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Could not load repository files");
-        setListing(data);
-      }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
-    return () => controller.abort();
-  }, [mode, token]);
+    let cancelled = false;
+    void fetchRepoListing(token, repoRevision)
+      .then(data => { if (!cancelled) setListing(data); })
+      .catch(error => { if (!cancelled) setError(error.message); });
+    return () => { cancelled = true; };
+  }, [mode, token, repoRevision]);
+  const preparedEntries = useMemo(() => {
+    const entries: QuickCommand[] = mode === "commands" ? commands : (() => {
+      const changed = new Set(changedFiles);
+      const list: QuickCommand[] = [];
+      for (const path of changed) {
+        list.push({
+          label: path,
+          status: listing?.statuses[path]?.trim() || "M",
+          run: () => onFile(path),
+        });
+      }
+      if (listing) {
+        for (const path of listing.paths) {
+          if (changed.has(path)) continue;
+          list.push({
+            label: path,
+            status: listing.statuses[path]?.trim() || undefined,
+            run: () => onFile(path),
+          });
+        }
+      }
+      return list;
+    })();
+    return entries.map(item => {
+      const lower = item.label.toLowerCase();
+      return { item, lower, baseStart: lower.lastIndexOf("/") + 1 };
+    });
+  }, [mode, commands, changedFiles, listing, onFile]);
   const items = useMemo(() => {
-    const changed = new Set(changedFiles);
-    const entries: QuickCommand[] = mode === "commands" ? commands :
-      [...new Set([...changed, ...(listing?.paths ?? [])])].map(path => ({
-        label: path,
-        status: listing?.statuses[path]?.trim() || (changed.has(path) ? "M" : undefined),
-        run: () => onFile(path),
-      }));
-    return entries.map(item => ({ item, score: quickMatch(item.label, query) }))
-      .filter(result => Number.isFinite(result.score))
-      .sort((a, b) => a.score - b.score)
-      // shortcut: cap rendered results at 100, virtualize if browsing more becomes necessary.
-      .slice(0, 100).map(result => result.item);
-  }, [mode, commands, changedFiles, listing, query, onFile]);
+    const needle = query.trim().toLowerCase();
+    if (!needle) return preparedEntries.slice(0, MAX_RESULTS).map(entry => entry.item);
+    // Keep only the top MAX_RESULTS matches in sorted order without sorting the entire repo.
+    const top: { item: QuickCommand; score: number }[] = [];
+    for (let i = 0; i < preparedEntries.length; i++) {
+      const entry = preparedEntries[i];
+      const score = quickMatchPrepared(entry.lower, entry.baseStart, needle);
+      if (!Number.isFinite(score)) continue;
+      if (top.length === MAX_RESULTS && score >= top[MAX_RESULTS - 1].score) continue;
+      let insertAt = top.length;
+      while (insertAt > 0 && top[insertAt - 1].score > score) insertAt--;
+      top.splice(insertAt, 0, { item: entry.item, score });
+      if (top.length > MAX_RESULTS) top.pop();
+    }
+    return top.map(result => result.item);
+  }, [preparedEntries, query]);
   const index = Math.min(selected, Math.max(0, items.length - 1));
   useEffect(() => {
     dialog.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });

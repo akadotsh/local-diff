@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { FSWatcher } from 'chokidar';
-import { createApp, findRepository, getSnapshot, startServer } from '../src/server.js';
+import { createApp, findRepository, getSnapshot, isIgnoredWatchPath, startServer } from '../src/server.js';
 
 let root: string;
 function runGit(cwd: string, ...args: string[]) {
@@ -212,7 +212,30 @@ describe('HTTP API', () => {
       else process.env.LOCAL_DIFF_DIST_DIR = previous;
     }
   });
+  test('ignores heavy cache, dependency, and git metadata paths in the watcher', () => {
+    for (const ignored of [
+      '.pnpm-store/v3/files/abc',
+      'packages/app/node_modules/react/index.js',
+      '.nx/cache/123',
+      '.git/objects/ab/cdef',
+      '.git/index.lock',
+      '/repo/.git/local-diff.json',
+      'apps/web/.next/trace',
+    ]) {
+      assert.equal(isIgnoredWatchPath(ignored), true, `expected ignored: ${ignored}`);
+    }
+    for (const watched of [
+      'src/index.ts',
+      'packages/ai/core/generate-text.ts',
+      '.git/HEAD',
+      '.git/index',
+    ]) {
+      assert.equal(isIgnoredWatchPath(watched), false, `expected watched: ${watched}`);
+    }
+  });
   test('keeps serving and refreshing files after native watchers run out of handles', async t => {
+    const previousWatcher = process.env.LOCAL_DIFF_WATCHER;
+    process.env.LOCAL_DIFF_WATCHER = 'chokidar';
     const watchers: FSWatcher[] = [];
     const ready: Promise<unknown[]>[] = [];
     const add = FSWatcher.prototype.add;
@@ -223,17 +246,41 @@ describe('HTTP API', () => {
       }
       return add.call(this, ...args);
     });
-    const server = await startServer(root, 0, 'test-token');
+    let server: Awaited<ReturnType<typeof startServer>>;
+    try {
+      server = await startServer(root, 0, 'test-token');
+    } catch (error) {
+      if (previousWatcher === undefined) delete process.env.LOCAL_DIFF_WATCHER;
+      else process.env.LOCAL_DIFF_WATCHER = previousWatcher;
+      if (['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code || '')) {
+        t.skip('loopback binding is restricted in this environment');
+        return;
+      }
+      throw error;
+    }
     try {
       const address = server.address();
       assert.ok(address && typeof address === 'object');
       const url = `http://127.0.0.1:${address.port}`;
       await ready[0];
       watchers[0].emit('error', Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+      watchers[0].emit('error', Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+      assert.equal(watchers.length, 2);
       assert.equal(watchers[0].closed, true);
       assert.equal(watchers[1].options.usePolling, true);
       await ready[1];
-      assert.equal((await fetch(url + '/api/status')).status, 200);
+      let statusResponse: Response;
+      try {
+        statusResponse = await fetch(url + '/api/status');
+      } catch (error) {
+        const code = ((error as { cause?: NodeJS.ErrnoException })?.cause?.code) || (error as NodeJS.ErrnoException).code || '';
+        if (['EPERM', 'EACCES'].includes(code)) {
+          t.skip('loopback connections are restricted in this environment');
+          return;
+        }
+        throw error;
+      }
+      assert.equal(statusResponse.status, 200);
       await fetch(url + '/api/files', { headers: authHeaders });
       const changed = once(watchers[1], 'all', { signal: AbortSignal.timeout(10000) });
       await writeFile(join(root, 'after-fallback.txt'), 'still watching\n');
@@ -241,6 +288,8 @@ describe('HTTP API', () => {
       const listing = await (await fetch(url + '/api/files', { headers: authHeaders })).json() as { paths: string[] };
       assert.ok(listing.paths.includes('after-fallback.txt'));
     } finally {
+      if (previousWatcher === undefined) delete process.env.LOCAL_DIFF_WATCHER;
+      else process.env.LOCAL_DIFF_WATCHER = previousWatcher;
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       assert.equal(watchers[1]?.closed, true);

@@ -36,6 +36,42 @@ export function selectionContext(patch:string, selection:DiffSelection) {
   return {filename,start:selection.start,end:selection.end,side,code:lines.map(line=>line.text).join('\n')};
 }
 
+export function patchLineTotals(patch: string): { added: number; deleted: number } {
+  let added = 0;
+  let deleted = 0;
+  let oldRem = 0;
+  let newRem = 0;
+  let start = 0;
+  while (start < patch.length) {
+    let end = patch.indexOf('\n', start);
+    if (end < 0) end = patch.length;
+    if (oldRem > 0 || newRem > 0) {
+      const code = patch.charCodeAt(start);
+      if (code === 43 /* + */) {
+        added++;
+        if (newRem > 0) newRem--;
+      } else if (code === 45 /* - */) {
+        deleted++;
+        if (oldRem > 0) oldRem--;
+      } else if (code === 32 /* space */) {
+        if (oldRem > 0) oldRem--;
+        if (newRem > 0) newRem--;
+      } else if (code !== 92 /* \ */) {
+        oldRem = 0;
+        newRem = 0;
+      }
+    } else if (patch.charCodeAt(start) === 64 /* @ */ && patch.startsWith('@@ -', start)) {
+      const match = patch.slice(start, end).match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      if (match) {
+        oldRem = match[2] === undefined ? 1 : Number(match[2]);
+        newRem = match[4] === undefined ? 1 : Number(match[4]);
+      }
+    }
+    start = end + 1;
+  }
+  return { added, deleted };
+}
+
 export function reviewMessage(repo:string, context:ReturnType<typeof selectionContext>, question:string) {
   const filename=context.filename.startsWith(repo+'/')?context.filename.slice(repo.length+1):context.filename;
   return `Please review this selected code context.\nRepository: ${repo}\nFile: ${filename}\nLines: ${context.start}${context.end===context.start?'':`–${context.end}`} (${context.side} side)\n\n\`\`\`\n${context.code}\n\`\`\`${question.trim()?`\n\nQuestion: ${question.trim()}`:''}`;

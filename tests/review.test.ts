@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { patchFileName, reviewMessage, selectionContext } from '../src/shared/review.js';
+import { patchFileName, patchLineTotals, reviewMessage, selectionContext } from '../src/shared/review.js';
 
 test('decodes Git filename escapes and UTF-8 octal bytes without changing literal backslashes', () => {
   for (const [quoted, expected] of [
@@ -31,4 +31,25 @@ test('preserves selected source lines that resemble Git file headers and unquote
   assert.equal(selectionContext(patch, { start: 1, end: 1, side: 'deletions' }).filename, 'dir b/my "file".ts');
   assert.equal(selectionContext(patch, { start: 1, end: 1, side: 'deletions' }).code, '-- old marker');
   assert.equal(selectionContext(patch, { start: 1, end: 1, side: 'additions' }).code, '++ new marker');
+});
+
+test('counts added and deleted lines across hunks without double-counting headers', () => {
+  const patch = [
+    'diff --git a/a.ts b/a.ts',
+    '--- a/a.ts',
+    '+++ b/a.ts',
+    '@@ -1,3 +1,4 @@',
+    ' keep',
+    '-old',
+    '+new1',
+    '+new2',
+    ' tail',
+    'diff --git a/b.ts b/b.ts',
+    '--- /dev/null',
+    '+++ b/b.ts',
+    '@@ -0,0 +1 @@',
+    '+--- looks like header',
+    '\\ No newline at end of file',
+  ].join('\n');
+  assert.deepEqual(patchLineTotals(patch), { added: 3, deleted: 1 });
 });

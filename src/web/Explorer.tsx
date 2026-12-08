@@ -9,8 +9,15 @@ import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import { prepareFileTreeInput, type GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { SelectMenu } from "./SelectMenu";
+import { fetchRepoListing, type RepoListing } from "./repoFiles";
 
-type Listing = { paths: string[]; statuses: Record<string, string> };
+type Listing = RepoListing;
+
+function pathsEqual(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 const NO_LINE_ANNOTATIONS: LineAnnotation[] = [];
 const editorBackground = (theme: "dark" | "light") => theme === "light" ? "#ffffff" : "#19191b";
 const fileOptions = (theme: "dark" | "light", onPostRender: (node: HTMLElement) => void) => ({
@@ -200,39 +207,40 @@ export const Explorer = forwardRef<ExplorerHandle, {
     onSelectionChange: paths => { const path = paths[paths.length - 1]; if (path && model.getItem(path)?.isDirectory() === false) openFile(path); },
     unsafeCSS: ":host { font-family: -apple-system, BlinkMacSystemFont, sans-serif; }",
   });
-  const previousPaths = useRef("");
+  const previousPaths = useRef<readonly string[] | undefined>(undefined);
+  const [pathsVersion, setPathsVersion] = useState(0);
   useEffect(() => {
     if (!active && listing) return;
     if (loadedRepoRevision.current === repoRevision && listing) return;
-    const controller = new AbortController();
-    void request("/api/files", controller.signal).then(data => {
+    let cancelled = false;
+    void fetchRepoListing(token, repoRevision).then(data => {
+      if (cancelled) return;
       loadedRepoRevision.current = repoRevision;
       setListing(data);
       setError("");
       setRevision(value => value + 1);
-    }).catch(err => { if (!controller.signal.aborted) setError(String(err.message)); });
-    return () => controller.abort();
-  }, [active, repoRevision, listing, request]);
+    }).catch(err => { if (!cancelled) setError(String(err.message)); });
+    return () => { cancelled = true; };
+  }, [active, repoRevision, listing, token]);
   useEffect(() => {
     if (!listing) return;
-    const key = JSON.stringify(listing.paths);
-    if (key !== previousPaths.current) {
+    if (!pathsEqual(previousPaths.current, listing.paths)) {
       const expanded = model.getVisibleRows(0, model.getVisibleCount()).filter(row => row.kind === "directory" && row.isExpanded).map(row => row.path);
       model.resetPaths({ preparedInput: prepareFileTreeInput(listing.paths), initialExpandedPaths: expanded });
-      previousPaths.current = key;
+      previousPaths.current = listing.paths;
+      setPathsVersion(value => value + 1);
     }
     const statuses: GitStatusEntry[] = Object.entries(listing.statuses).map(([path, code]) => ({ path, status: code === "??" ? "untracked" : code.includes("D") ? "deleted" : code.includes("R") ? "renamed" : code.includes("A") ? "added" : "modified" }));
     model.setGitStatus(statuses);
   }, [listing, model]);
-  const pathsKey = useMemo(() => JSON.stringify(listing?.paths), [listing?.paths]);
   useEffect(() => {
-    if (!listing) return;
+    if (!listing || pathsVersion === 0) return;
     let cancelled = false;
     void import("./materialIcons").then(({ materialIcons }) => materialIcons(listing.paths))
       .then(icons => { if (!cancelled) model.setIcons(icons); })
       .catch(() => { if (!cancelled) setError("Could not load Material file icons."); });
     return () => { cancelled = true; };
-  }, [pathsKey, model]);
+  }, [pathsVersion, model]);
   useEffect(() => {
     if (!selected || /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(selected)) { setFile(undefined); setPreviewError(""); return; }
     const controller = new AbortController();

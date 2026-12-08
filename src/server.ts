@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, realpathSync } from 'node:fs';
+import { constants, realpathSync, watch as fsWatch } from 'node:fs';
 import { open, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -236,10 +236,20 @@ export function createApp(
 ) {
   const canonicalRoot = (() => { try { return realpathSync(root); } catch { return root; } })();
   const dist = process.env.LOCAL_DIFF_DIST_DIR ? resolve(process.env.LOCAL_DIFF_DIST_DIR) : standaloneVersion !== undefined ? resolve(dirname(process.execPath), 'dist') : resolve(dirname(fileURLToPath(import.meta.url)), '../dist');
-  let listing: ReturnType<typeof repositoryFiles> | undefined;
+  type CachedListing = {
+    paths: string[];
+    pathSet: Set<string>;
+    statuses: Record<string, string>;
+    json: string;
+  };
+  let listing: Promise<CachedListing> | undefined;
   const getListing = () => {
     if (!listing) {
-      const pending = repositoryFiles(canonicalRoot);
+      const pending = repositoryFiles(canonicalRoot).then(result => ({
+        ...result,
+        pathSet: new Set(result.paths),
+        json: JSON.stringify(result),
+      }));
       listing = pending;
       pending.catch(() => { if (listing === pending) listing = undefined; });
     }
@@ -257,7 +267,7 @@ export function createApp(
       if (!queryOrHeaderAuthorized) return new Response('Forbidden', { status: 403 });
       const files = await getListing().catch(() => null);
       const path = url.searchParams.get('path') || '';
-      if (!files?.paths.includes(path)) return new Response('File not found', { status: 404 });
+      if (!files?.pathSet.has(path)) return new Response('File not found', { status: 404 });
       if (!/\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path)) return new Response('Unsupported image', { status: 415 });
       try {
         const base = await realpath(canonicalRoot), target = await realpath(resolve(base, path));
@@ -284,9 +294,9 @@ export function createApp(
       if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
       try {
         const files = await getListing();
-        if (url.pathname === '/api/files') return Response.json(files);
+        if (url.pathname === '/api/files') return new Response(files.json, { headers: { 'content-type': 'application/json; charset=utf-8' } });
         const path = url.searchParams.get('path') || '';
-        if (!files.paths.includes(path)) return Response.json({ error: 'File is not in the repository listing' }, { status: 404 });
+        if (!files.pathSet.has(path)) return Response.json({ error: 'File is not in the repository listing' }, { status: 404 });
         return repositoryFile(canonicalRoot, path);
       } catch { return Response.json({ error: 'Could not list repository files' }, { status: 500 }); }
     }
@@ -351,7 +361,7 @@ export function createApp(
       try {
         const info = await stat(path);
         if (!info.isFile()) return new Response('Not found', { status: 404 });
-        const type = ({ '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' } as Record<string, string>)[extname(path)] || 'application/octet-stream';
+        const type = ({ '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' } as Record<string, string>)[extname(path)] || 'application/octet-stream';
         return new Response(await readFile(path), { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' } });
       } catch { return new Response('Not found', { status: 404 }); }
     }
@@ -380,10 +390,13 @@ async function sendResponse(response: Response, outgoing: ServerResponse) {
 }
 
 const WATCH_IGNORED = [
-  /\/\.git\/(?:objects|logs|hooks|info)(?:\/|$)/,
-  /\/\.git\/(?:local-diff\.json|index\.lock)$/,
-  /\/(?:node_modules|\.next|\.nuxt|\.turbo|\.venv|__pycache__)(?:\/|$)/,
+  /(?:^|[\\/])\.git(?:[\\/](?:objects|logs|hooks|info|worktrees)(?:[\\/]|$)|[\\/](?:local-diff\.json|index\.lock)$)/,
+  /(?:^|[\\/])(?:node_modules|\.pnpm-store|\.nx|\.next|\.nuxt|\.turbo|\.venv|__pycache__|\.cache|\.parcel-cache|\.vite|coverage|target|\.svelte-kit|\.output)(?:[\\/]|$)/,
 ];
+
+export function isIgnoredWatchPath(path: string) {
+  return WATCH_IGNORED.some(pattern => pattern.test(path));
+}
 
 export async function startServer(
   root = findRepository(),
@@ -432,21 +445,48 @@ export async function startServer(
       }
     }, 250);
   };
-  const startWatcher = (usePolling = false): ReturnType<typeof watch> => {
+  type ActiveWatcher = { close: () => Promise<void> | void };
+  const startChokidarWatcher = (usePolling = false): ActiveWatcher => {
+    let switched = false;
     const current = watch(canonicalRoot, { ignored: WATCH_IGNORED, ignoreInitial: true, usePolling, interval: 1000, binaryInterval: 1000 });
     current.on('all', refresh).on('error', error => {
-      if (current.closed) return;
+      if (switched || current.closed) return;
       const code = (error as NodeJS.ErrnoException).code;
       if (!usePolling && (code === 'EMFILE' || code === 'ENOSPC')) {
+        switched = true;
         console.error('[local-diff] File watcher limit reached; switching to polling.');
         void current.close();
-        watcher = startWatcher(true);
+        current.on('error', () => {});
+        watcher = startChokidarWatcher(true);
         refresh();
       } else console.error('[local-diff] File watcher error:', error);
     });
     return current;
   };
-  let watcher = startWatcher();
+  const startWatcher = (): ActiveWatcher => {
+    const preferNative = (process.platform === 'darwin' || process.platform === 'win32') && process.env.LOCAL_DIFF_WATCHER !== 'chokidar';
+    if (!preferNative) return startChokidarWatcher(false);
+    try {
+      let switched = false;
+      const native = fsWatch(canonicalRoot, { recursive: true }, (_eventType, filename) => {
+        if (typeof filename === 'string' && isIgnoredWatchPath(filename)) return;
+        refresh();
+      });
+      native.on('error', error => {
+        if (switched) return;
+        switched = true;
+        const code = (error as NodeJS.ErrnoException).code;
+        console.error(`[local-diff] Native file watcher error (${code || 'unknown'}); switching to fallback watcher.`);
+        native.close();
+        watcher = startChokidarWatcher(code === 'EMFILE' || code === 'ENOSPC');
+        refresh();
+      });
+      return native;
+    } catch {
+      return startChokidarWatcher(false);
+    }
+  };
+  let watcher: ActiveWatcher = startWatcher();
   const address = server.address() as AddressInfo;
   const infoPath = resolve(tmpdir(), `local-diff-${process.pid}.json`);
   try { await writeFile(infoPath, JSON.stringify({ root: canonicalRoot, port: address.port })); }

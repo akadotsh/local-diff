@@ -10,22 +10,57 @@ const fileNames: Record<string, string> = manifest.fileNames;
 const extensions: Record<string, string> = manifest.fileExtensions;
 const definitions: Record<string, { iconPath: string }> = manifest.iconDefinitions;
 
+const symbolCache = new Map<string, Promise<string>>();
+
+function loadSymbol(name: string): Promise<string> {
+  const cached = symbolCache.get(name);
+  if (cached) return cached;
+  const file = definitions[name].iconPath.split("/").at(-1);
+  const pending = sources[`/node_modules/material-icon-theme/icons/${file}`]().then(
+    // Image context preserves each upstream SVG's viewBox and isolates internal IDs.
+    svg => `<symbol id="material-${name}" viewBox="0 0 16 16"><image width="16" height="16" href="data:image/svg+xml,${encodeURIComponent(svg)}" /></symbol>`,
+  );
+  symbolCache.set(name, pending);
+  pending.catch(() => {
+    if (symbolCache.get(name) === pending) symbolCache.delete(name);
+  });
+  return pending;
+}
+
 export async function materialIcons(paths: readonly string[]): Promise<FileTreeIconConfig> {
   const byFileName: Record<string, string> = Object.create(null);
+  const byFileExtension: Record<string, string> = Object.create(null);
+  const seenNames = new Set<string>();
   const names = new Set<string>([manifest.file]);
   for (const path of paths) {
-    const name = path.split("/").at(-1)!.toLowerCase();
-    const parts = name.split(".");
-    const extension = parts.slice(1).map((_, index) => parts.slice(index + 1).join(".")).find(value => extensions[value]);
-    const icon = fileNames[name] || (extension && extensions[extension]) || manifest.file;
-    byFileName[name] = `material-${icon}`;
-    names.add(icon);
+    const slash = path.lastIndexOf("/");
+    const name = (slash >= 0 ? path.slice(slash + 1) : path).toLowerCase();
+    if (seenNames.has(name)) continue;
+    seenNames.add(name);
+    const exactIcon = fileNames[name];
+    if (exactIcon) {
+      byFileName[name] = `material-${exactIcon}`;
+      names.add(exactIcon);
+      continue;
+    }
+    let dot = name.indexOf(".");
+    while (dot >= 0) {
+      const ext = name.slice(dot + 1);
+      const extIcon = extensions[ext];
+      if (extIcon) {
+        byFileExtension[ext] = `material-${extIcon}`;
+        names.add(extIcon);
+        break;
+      }
+      dot = name.indexOf(".", dot + 1);
+    }
   }
-  const symbols = await Promise.all([...names].map(async name => {
-    const file = definitions[name].iconPath.split("/").at(-1);
-    const svg = await sources[`/node_modules/material-icon-theme/icons/${file}`]();
-    // Image context preserves each upstream SVG's viewBox and isolates internal IDs.
-    return `<symbol id="material-${name}" viewBox="0 0 16 16"><image width="16" height="16" href="data:image/svg+xml,${encodeURIComponent(svg)}" /></symbol>`;
-  }));
-  return { set: "none", byFileName, remap: { "file-tree-icon-file": `material-${manifest.file}` }, spriteSheet: `<svg xmlns="http://www.w3.org/2000/svg">${symbols.join("")}</svg>` };
+  const symbols = await Promise.all([...names].map(loadSymbol));
+  return {
+    set: "none",
+    byFileName,
+    byFileExtension,
+    remap: { "file-tree-icon-file": `material-${manifest.file}` },
+    spriteSheet: `<svg xmlns="http://www.w3.org/2000/svg">${symbols.join("")}</svg>`,
+  };
 }
