@@ -634,17 +634,20 @@ export const styles = stylex.create({
     display: "flex",
     flexDirection: "column",
     minWidth: "0",
-    overflow: "hidden"
+    overflow: "hidden",
+    backgroundColor: "var(--diffs-surface, var(--app-bg))"
   },
   codeScroll: {
     flex: "1",
     minHeight: "0",
-    overflow: "auto"
+    overflow: "auto",
+    backgroundColor: "var(--diffs-surface, var(--app-bg))"
   },
   codeScrollContent: {
     display: "flex",
     flexDirection: "column",
-    minHeight: "100%"
+    minHeight: "100%",
+    backgroundColor: "var(--diffs-surface, var(--app-bg))"
   },
   reviewNotes: {
     padding: "9px 18px",

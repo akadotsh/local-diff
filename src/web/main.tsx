@@ -12,9 +12,13 @@ import React, {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { PatchDiff, Virtualizer, WorkerPoolContextProvider } from "@pierre/diffs/react";
+import { PatchDiff, Virtualizer, WorkerPoolContextProvider, useVirtualizer } from "@pierre/diffs/react";
 import { activeArticle } from "./activeArticle";
-import { DEFAULT_VIRTUAL_FILE_METRICS, type DiffLineAnnotation } from "@pierre/diffs";
+import {
+  DEFAULT_VIRTUAL_FILE_METRICS,
+  type DiffLineAnnotation,
+  type Virtualizer as DiffVirtualizer,
+} from "@pierre/diffs";
 import {
   patchFileName,
   patchLineTotals,
@@ -29,11 +33,14 @@ import { QuickSwitcher, type QuickCommand } from "./QuickSwitcher";
 import { SelectMenu } from "./SelectMenu";
 import { SidebarResize } from "./SidebarResize";
 import { compactViewportQuery, resolveDensity } from "./density";
+import { scrollArticleToTop } from "./virtualizerSync";
 
 const workerPoolOptions = {
   workerFactory: () => new Worker(new URL("@pierre/diffs/worker/worker.js", import.meta.url), { type: "module" }),
   poolSize: typeof navigator !== "undefined" ? Math.max(2, Math.min(4, navigator.hardwareConcurrency || 2)) : 2,
-  mainThreadMaxCharacters: 20_000,
+  // Keep mainThreadMaxCharacters at 0 so hydrate() pre-highlights every diff in the
+  // worker pool and getPlainDiffAST() renders synchronously on frame 0 without blanking.
+  mainThreadMaxCharacters: 0,
 };
 const workerHighlighterOptions = {
   theme: { dark: "pierre-dark" as const, light: "pierre-light" as const },
@@ -176,7 +183,15 @@ const FileDiffArticle = memo(function FileDiffArticle({
   );
 });
 
+function VirtualizerBridge({ virtualizerRef }: { virtualizerRef: React.MutableRefObject<DiffVirtualizer | undefined> }) {
+  virtualizerRef.current = useVirtualizer();
+  return null;
+}
+
 function App() {
+  const virtualizerRef = useRef<DiffVirtualizer | undefined>(undefined);
+  const suppressScrollActiveRef = useRef(false);
+  const suppressScrollFrameRef = useRef<number | null>(null);
   const [sidebarMode, setSidebarMode] = useState<"changes" | "explorer">("changes");
   const [explorerHost, setExplorerHost] = useState<HTMLDivElement | null>(null);
   const [explorerOpened, setExplorerOpened] = useState(false);
@@ -333,12 +348,29 @@ function App() {
       setPendingFile(path);
     }
   }
+  const scrollToDiffIndex = useCallback((index: number) => {
+    if (index < 0) return;
+    suppressScrollActiveRef.current = true;
+    if (suppressScrollFrameRef.current !== null) {
+      cancelAnimationFrame(suppressScrollFrameRef.current);
+    }
+    suppressScrollFrameRef.current = requestAnimationFrame(() => {
+      suppressScrollActiveRef.current = false;
+      suppressScrollFrameRef.current = null;
+    });
+    scrollArticleToTop(document.getElementById("f" + index), virtualizerRef.current);
+  }, []);
+  useEffect(() => () => {
+    if (suppressScrollFrameRef.current !== null) {
+      cancelAnimationFrame(suppressScrollFrameRef.current);
+    }
+  }, []);
   useLayoutEffect(() => {
     if (!pendingFile || sidebarMode !== "changes") return;
     const index = fileNames.indexOf(pendingFile);
-    document.getElementById("f" + index)?.scrollIntoView({ block: "start" });
+    scrollToDiffIndex(index);
     setPendingFile(undefined);
-  }, [pendingFile, sidebarMode, fileNames]);
+  }, [pendingFile, sidebarMode, fileNames, scrollToDiffIndex]);
   const clearPendingFile = useCallback(() => setPendingFile(undefined), []);
   const commands: QuickCommand[] = [
     { label: "Go to File", shortcut: `${fileShortcutLabel} / /`, run: () => setPicker("files") },
@@ -555,9 +587,13 @@ function App() {
             <div className={`file-item ${stylex.props(styles.fileItem).className}`} key={index}>
               <a
                 href={"#f" + index}
-                onClick={() => {
+                onClick={(e) => {
                   setActiveFile(name);
                   setMobileView("diff");
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    e.preventDefault();
+                    scrollToDiffIndex(index);
+                  }
                 }}
                 aria-current={
                   (activeFile || fileNames[0]) === name ? "location" : undefined
@@ -615,8 +651,10 @@ function App() {
         <section
           hidden={sidebarMode !== "changes"}
           className={`diff-content ${stylex.props(styles.diffContent).className}`}
+          style={{ "--diffs-surface": effectiveTheme === "light" ? "#ffffff" : "#19191b" } as React.CSSProperties}
           aria-label="Diff viewer"
           onScrollCapture={(e) => {
+            if (suppressScrollActiveRef.current) return;
             if (!(e.target instanceof HTMLElement) || !e.target.classList.contains("code-scroll")) return;
             const current = activeArticle(
               e.currentTarget.querySelectorAll<HTMLElement>("article[data-file]"),
@@ -626,6 +664,7 @@ function App() {
           }}
         >
           <Virtualizer className={`code-scroll ${stylex.props(styles.codeScroll).className}`} contentClassName={stylex.props(styles.codeScrollContent).className}>
+          <VirtualizerBridge virtualizerRef={virtualizerRef} />
           <details className={`review-notes ${stylex.props(styles.reviewNotes).className}`}>
             <summary>Review notes ({comments.length})</summary>
             {comments.map((c) => (

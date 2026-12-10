@@ -237,7 +237,7 @@ main.sidebar-right > .diff-content { grid-column: 1; grid-row: 1; }
 main.sidebar-collapsed > aside { padding: 12px; }
 main.sidebar-collapsed .sidebar-heading { margin: 0; }
 main.sidebar-collapsed .sidebar-heading h3, main.sidebar-collapsed .change-totals, main.sidebar-collapsed > aside > :not(.sidebar-heading) { display: none; }
-article { flex-shrink: 0; min-width: 0; border-bottom: 1px solid var(--border); }
+article { flex-shrink: 0; min-width: 0; border-bottom: 1px solid var(--border); background: var(--diffs-surface, var(--app-bg)); }
 .review-notes p { color: var(--text-secondary); overflow-wrap: anywhere; }
 summary { user-select: none; }
 .empty-icon svg { width: 24px; height: 24px; stroke-width: 1.25; }
