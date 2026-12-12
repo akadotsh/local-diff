@@ -9,6 +9,7 @@ import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import { prepareFileTreeInput, type GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { InlineAgentComposer } from "./InlineAgentComposer";
+import { LoadingStatus } from "./LoadingStatus";
 import { fetchRepoListing, type RepoListing } from "./repoFiles";
 
 type Listing = RepoListing;
@@ -206,7 +207,7 @@ export const Explorer = forwardRef<ExplorerHandle, {
   return <>
     {createPortal(<div className={`explorer-sidebar ${stylex.props(styles.explorerSidebar).className}`} hidden={!active}>
       {error && <p role="alert">{error}</p>}
-      {!listing && !error && <p role="status">Loading repository…</p>}
+      {!listing && !error && <LoadingStatus label="Loading repository files" tree />}
       {listing?.paths.length === 0 && <p>No repository files.</p>}
       <FileTree
         model={model}
@@ -262,7 +263,7 @@ export const Explorer = forwardRef<ExplorerHandle, {
       {!selected ? <div className={`empty-state ${stylex.props(styles.emptyState).className}`}><h1>Explore your repository</h1><p>Select a file to read its source.</p></div>
         : image ? <img className={`repository-image-preview ${stylex.props(styles.repositoryImagePreview).className}`} src={"/api/file-asset?path=" + encodeURIComponent(selected) + "&token=" + encodeURIComponent(token)} alt={selected} />
         : previewError ? <div className={`empty-state ${stylex.props(styles.emptyState).className}`} role="alert"><h1>Could not preview file</h1><p>{previewError}</p></div>
-        : !displayed ? <div className={`empty-state ${stylex.props(styles.emptyState).className}`} role="status">Loading {selected}…</div>
+        : !displayed ? <div className="file-loading" key={selected}><LoadingStatus label={`Loading ${selected}`} /></div>
         : markdown && markdownPreview ? <><div className={`markdown-preview-toolbar ${stylex.props(styles.markdownPreviewToolbar).className}`}><span>{selected}</span><button onClick={() => setMarkdownPreview(false)}>Source</button></div><article className={`markdown-preview ${stylex.props(styles.markdownPreview).className}`} dangerouslySetInnerHTML={{ __html: sanitizedMarkdown }} /></>
         : <><div className={`source-toolbar ${stylex.props(styles.sourceToolbar).className}`}>{markdown && <button onClick={() => setMarkdownPreview(true)}>Preview</button>}</div><File file={displayed} options={fileViewerOptions} selectedLines={selectedLines} lineAnnotations={annotations} renderAnnotation={renderAnnotation} />{!displayed.contents && <p className="source-empty">This file is empty.</p>}</>}
 

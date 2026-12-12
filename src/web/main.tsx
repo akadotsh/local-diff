@@ -29,6 +29,7 @@ import {
 import "./style.css";
 import type { ExplorerHandle } from "./Explorer";
 import { InlineAgentComposer } from "./InlineAgentComposer";
+import { LoadingStatus } from "./LoadingStatus";
 import { QuickSwitcher, type QuickCommand } from "./QuickSwitcher";
 import { SelectMenu } from "./SelectMenu";
 import { SidebarResize } from "./SidebarResize";
@@ -199,6 +200,8 @@ function App() {
   const [pendingFile, setPendingFile] = useState<string>();
   const [picker, setPicker] = useState<"files" | "commands" | null>(null);
   const [data, setData] = useState<any>();
+  const [loadError, setLoadError] = useState("");
+  const loadController = useRef<AbortController | null>(null);
   const [mode, setMode] = useState("all");
   const [search, setSearch] = useState("");
   const [activeFile, setActiveFile] = useState<string>();
@@ -296,14 +299,27 @@ function App() {
     if (sidebarSettingsOpen && dialog && !dialog.open) dialog.showModal();
     else if (!sidebarSettingsOpen && dialog?.open) dialog.close();
   }, [sidebarSettingsOpen]);
-  const load = useCallback(() =>
-    fetch("/api/diff?mode=" + mode, { headers: authHeaders })
-      .then((r) => r.json())
-      .then(setData), [mode]);
+  const load = useCallback(() => {
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
+    setLoadError("");
+    const params = new URLSearchParams({ mode });
+    return fetch(`/api/diff?${params.toString()}`, { headers: authHeaders, signal: controller.signal })
+      .then(async response => {
+        const next = await response.json();
+        if (!response.ok) throw new Error(next.error || "Could not load changes.");
+        if (!controller.signal.aborted) setData(next);
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "Could not load changes.");
+      });
+  }, [mode]);
   const loadRef = useRef(load);
   loadRef.current = load;
   useEffect(() => {
     void load();
+    return () => loadController.current?.abort();
   }, [load]);
   useEffect(() => {
     void fetch("/api/reviews", { headers: authHeaders })
@@ -665,6 +681,7 @@ function App() {
         >
           <Virtualizer className={`code-scroll ${stylex.props(styles.codeScroll).className}`} contentClassName={stylex.props(styles.codeScrollContent).className}>
           <VirtualizerBridge virtualizerRef={virtualizerRef} />
+          {loadError && <div className="diff-load-error" role="alert"><span>{loadError}</span><button type="button" onClick={() => void load()}>Retry</button></div>}
           <details className={`review-notes ${stylex.props(styles.reviewNotes).className}`}>
             <summary>Review notes ({comments.length})</summary>
             {comments.map((c) => (
@@ -673,7 +690,9 @@ function App() {
               </p>
             ))}
           </details>
-          {files.length ? (
+          {!data ? (
+            !loadError && <div className="file-loading"><LoadingStatus label="Loading changes" /></div>
+          ) : files.length ? (
             files.map((f, i) => (
               <FileDiffArticle
                 key={fileNames[i] || i}
@@ -703,22 +722,18 @@ function App() {
                   <rect x="3" y="3" width="18" height="18" rx="5" />
                 </svg>
               </div>
-              <h1>{data ? "All caught up" : "Loading changes…"}</h1>
+              <h1>All caught up</h1>
               <p>
-                {data
-                  ? mode === "staged"
+                {mode === "staged"
                     ? "No staged changes to review."
                     : mode === "working"
                       ? "No working tree changes to review."
-                      : "Your working tree is clean."
-                  : "Reading your local repository."}
+                      : "Your working tree is clean."}
               </p>
-              {data && (
                 <small>
                   Edit a file{mode === "staged" ? " and stage it" : ""} to see
                   changes here.
                 </small>
-              )}
             </div>
           )}
           </Virtualizer>

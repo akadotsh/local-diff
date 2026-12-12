@@ -3,6 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { styles } from "./styles";
 import { quickMatchPrepared } from "./quickMatch";
 import { fetchRepoListing, type RepoListing } from "./repoFiles";
+import { LoadingStatus } from "./LoadingStatus";
 
 export type QuickCommand = { label: string; shortcut?: string; status?: string; run: () => void };
 
@@ -120,7 +121,7 @@ export function QuickSwitcher({ mode, token, repoRevision, changedFiles, command
         }} />
       <button type="button" aria-label="Close picker" onClick={dismiss}><kbd>esc</kbd></button>
     </form>
-    <div className="quick-section-label" aria-hidden="true">{mode === "files" ? "Files" : "Commands"}{items.length === 100 && <span>Top 100 matches</span>}</div>
+    <div className="quick-section-label"><span aria-hidden="true">{mode === "files" ? "Files" : "Commands"}</span>{mode === "files" && !listing && !error ? <LoadingStatus label="Loading repository files" /> : items.length === 100 && <span>Top 100 matches</span>}</div>
     <div id="quick-results" role="listbox" aria-label={mode === "files" ? "Files" : "Commands"} className={stylex.props(styles.quickResults).className}>
       {items.map((item, itemIndex) => <div key={item.label} id={`quick-result-${itemIndex}`} role="option" aria-label={item.label} aria-selected={itemIndex === index} title={item.label}
         className="quick-result" onMouseMove={() => setSelected(itemIndex)} onMouseDown={event => event.preventDefault()} onClick={() => choose(item)}>
@@ -135,7 +136,6 @@ export function QuickSwitcher({ mode, token, repoRevision, changedFiles, command
       </div>)}
     </div>
     {error && <p role="alert">{error}</p>}
-    {mode === "files" && !listing && !error && <p role="status">Loading repository files…</p>}
     {!items.length && (mode === "commands" || listing) && <p role="status">No matches.</p>}
     <footer><span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> {mode === "files" ? "Open file" : "Run command"}</span></footer>
   </dialog>;
