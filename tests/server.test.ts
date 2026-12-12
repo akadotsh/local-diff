@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
 import { FSWatcher } from 'chokidar';
 import { createApp, findRepository, getSnapshot, isIgnoredWatchPath, startServer } from '../src/server.js';
 
@@ -396,6 +397,64 @@ describe('HTTP API', () => {
       assert.equal(watchers[1]?.closed, true);
     }
   });
+  test('keeps active HTTP requests alive until the last response closes, then idles out', { timeout: 5000 }, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let server: Awaited<ReturnType<typeof startServer>>;
+    try { server = await startServer(root, 0, 'test-token', 60); }
+    catch (error) {
+      if (['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code || '')) {
+        t.skip('loopback binding is restricted in this environment');
+        return;
+      }
+      throw error;
+    }
+    const requests: ClientRequest[] = [];
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === 'object');
+      const pending: { request: ClientRequest; response: Promise<IncomingMessage>; closed: Promise<unknown[]> }[] = [];
+      for (let index = 0; index < 2; index++) {
+        const received = once(server, 'request');
+        const request = httpRequest(`http://127.0.0.1:${address.port}/api/reviews`, { method: 'POST', headers: authHeaders });
+        requests.push(request);
+        const response = new Promise<IncomingMessage>((resolve, reject) => {
+          request.once('response', resolve);
+          request.once('error', reject);
+        });
+        void response.catch(() => {});
+        request.write('{');
+        const [, outgoing] = await received;
+        pending.push({ request, response, closed: once(outgoing, 'close') });
+      }
+      t.mock.timers.tick(61);
+      assert.equal(server.listening, true, 'in-flight requests prevent idle shutdown');
+      for (const [index, item] of pending.entries()) {
+        item.request.end('}');
+        const response = await item.response;
+        assert.equal(response.statusCode, 400);
+        for await (const _chunk of response) { /* drain the response */ }
+        await item.closed;
+        if (index === 0) {
+          t.mock.timers.tick(61);
+          assert.equal(server.listening, true, 'one unfinished request still prevents idle shutdown');
+        }
+      }
+      t.mock.timers.tick(59);
+      assert.equal(server.listening, true);
+      const closed = once(server, 'close');
+      t.mock.timers.tick(1);
+      await closed;
+      assert.equal(server.listening, false);
+    } finally {
+      for (const request of requests) request.destroy();
+      if (server.listening) {
+        const closed = once(server, 'close');
+        server.close();
+        server.closeAllConnections();
+        await closed;
+      }
+    }
+  });
   test('starts a local HTTP server, serves authenticated diffs, and stops cleanly or on idle timeout', async t => {
     let server: Awaited<ReturnType<typeof startServer>>;
     try { server = await startServer(root, 0, 'test-token', 60); }
@@ -407,6 +466,7 @@ describe('HTTP API', () => {
       throw error;
     }
     try {
+      const closed = once(server, 'close');
       const address = server.address();
       assert.ok(address && typeof address === 'object');
       let response: Response;
@@ -422,7 +482,7 @@ describe('HTTP API', () => {
       }
       assert.equal(response.status, 200);
       assert.equal((await response.json() as { root: string }).root, root);
-      await new Promise<void>(done => server.once('close', () => done()));
+      await closed;
       assert.equal(server.listening, false);
     } finally {
       if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

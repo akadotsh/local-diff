@@ -581,22 +581,28 @@ export async function startServer(
   const clients = new Set<ReviewClient>();
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let activeRequests = 0;
   let server: HttpServer;
   const shutdown = () => { server.close(); server.closeAllConnections(); };
   const resetIdleTimer = () => {
     if (idleTimeoutMs <= 0) return;
     clearTimeout(idleTimer);
-    if (clients.size === 0) {
+    if (clients.size === 0 && activeRequests === 0 && server.listening) {
       idleTimer = setTimeout(shutdown, idleTimeoutMs);
       idleTimer.unref?.();
     }
   };
   const app = createApp(canonicalRoot, token, undefined, clients, undefined, () => resetIdleTimer());
   server = createServer(async (incoming, outgoing) => {
+    activeRequests++;
     resetIdleTimer();
     const abort = new AbortController();
     incoming.once('aborted', () => abort.abort());
-    outgoing.once('close', () => { if (!outgoing.writableEnded) abort.abort(); });
+    outgoing.once('close', () => {
+      if (!outgoing.writableEnded) abort.abort();
+      activeRequests--;
+      resetIdleTimer();
+    });
     try { await sendResponse(await app(await toRequest(incoming, abort.signal)), outgoing); }
     catch (error) { if (!outgoing.headersSent) outgoing.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }); outgoing.end(String(error)); }
   });
@@ -605,7 +611,6 @@ export async function startServer(
     server.once('error', onError);
     server.listen(port, '127.0.0.1', () => { server.off('error', onError); resolveListen(); });
   });
-  resetIdleTimer();
   const refresh = () => {
     app.invalidateFiles();
     clearTimeout(refreshTimer);
@@ -670,6 +675,7 @@ export async function startServer(
   process.once('SIGTERM', shutdown);
   server.once('close', () => { process.off('SIGINT', shutdown); process.off('SIGTERM', shutdown); });
   console.log(`[local-diff] listening at http://127.0.0.1:${address.port} (root ${canonicalRoot})`);
+  resetIdleTimer();
   return server;
 }
 
