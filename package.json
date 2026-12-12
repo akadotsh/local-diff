@@ -11,7 +11,7 @@
     "build:standalone": "npm run build && node scripts/build-standalone.mjs",
     "test:standalone": "npm run build:standalone && npm test",
     "prepack": "npm run build",
-    "prepublishOnly": "npm run check && npm test",
+    "prepublishOnly": "npm run check && npm run build:pixel && npm test",
     "start": "node dist-node/server.js",
     "test": "tsc -p tsconfig.node.json && tsc -p tsconfig.test.json && node --test .test-dist/tests/*.test.js && node --test hosts/pixel/tests/*.test.mjs",
     "check": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p hosts/pixel/tsconfig.json --noEmit",

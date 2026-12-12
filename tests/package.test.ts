@@ -13,7 +13,7 @@ test('publishes the local-diff command', async () => {
   assert.equal(manifest.name, '@akadotsh/local-diff');
   assert.deepEqual(manifest.bin, { 'local-diff': './dist-node/cli.js' });
   assert.equal(manifest.scripts.prepack, 'npm run build');
-  assert.equal(manifest.scripts.prepublishOnly, 'npm run check && npm test');
+  assert.equal(manifest.scripts.prepublishOnly, 'npm run check && npm run build:pixel && npm test');
   assert.ok(manifest.files.includes('dist-node'));
   assert.ok(manifest.files.includes('dist'));
   assert.ok(manifest.files.includes('hosts/pixel/dist'));
