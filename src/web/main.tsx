@@ -370,8 +370,13 @@ function App() {
   }, []);
   useEffect(() => {
     const dialog = sidebarSettingsDialogRef.current;
-    if (sidebarSettingsOpen && dialog && !dialog.open) dialog.showModal();
-    else if (!sidebarSettingsOpen && dialog?.open) dialog.close();
+    if (!sidebarSettingsOpen || !dialog) return;
+    const previousFocus = document.activeElement;
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      dialog.close();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
   }, [sidebarSettingsOpen]);
   const load = useCallback(() => {
     loadController.current?.abort();
@@ -652,6 +657,15 @@ function App() {
           </svg>
           <b>Local Diff</b>
         </div>
+        <div className={`repository-context ${stylex.props(styles.repositoryContext).className}`}>
+          <strong className={`repository-name ${stylex.props(styles.repositoryName).className}`} title={data?.root}>
+            {data?.root ? data.root.split(/[\\/]/).filter(Boolean).at(-1) || data.root : "Repository"}
+          </strong>
+          {data?.branch && <span className={`repository-branch ${stylex.props(styles.repositoryBranch).className}`} title={data.branch} aria-label={`Branch: ${data.branch}`}>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="4" r="2" /><circle cx="6" cy="16" r="2" /><circle cx="14" cy="5" r="2" /><path d="M6 6v8m8-7v2a4 4 0 0 1-4 4H6" /></svg>
+            <span>{data.branch}</span>
+          </span>}
+        </div>
         <button
           type="button"
           className={`header-search ${stylex.props(styles.headerSearchButton).className}`}
@@ -914,18 +928,29 @@ function App() {
         <header className={`settings-dialog-header ${stylex.props(styles.settingsDialogHeader).className}`}>
           <div>
             <h2 id="settings-title">Settings</h2>
-            <p>Review workspace preferences</p>
+            <p>Changes apply immediately and are saved on this device.</p>
           </div>
           <button className={`settings-close ${stylex.props(styles.settingsClose).className}`} aria-label="Close settings" onClick={() => setSidebarSettingsOpen(false)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>
         </header>
         <div className={`settings-dialog-body ${stylex.props(styles.settingsDialogBody).className}`}>
-          <nav className={`settings-nav ${stylex.props(styles.settingsNav).className}`} aria-label="Settings sections">
+          <nav className={`settings-nav ${stylex.props(styles.settingsNav).className}`} role="tablist" aria-label="Settings sections"
+            onKeyDown={event => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const next = event.key === "Home" ? "appearance" : event.key === "End" ? "diff" : settingsTab === "appearance" ? "diff" : "appearance";
+              setSettingsTab(next);
+              event.currentTarget.querySelector<HTMLButtonElement>(`#settings-tab-${next}`)?.focus();
+            }}>
             <button
               type="button"
-              className={`settings-nav-item${settingsTab === "appearance" ? " selected" : ""} ${stylex.props(styles.settingsNavItem).className}`}
-              aria-current={settingsTab === "appearance" ? "page" : undefined}
+              className={`settings-nav-item${settingsTab === "appearance" ? " selected" : ""} ${stylex.props(styles.settingsNavItem, settingsTab === "appearance" && styles.settingsNavItemSelected).className}`}
+              role="tab"
+              id="settings-tab-appearance"
+              aria-controls="settings-panel-appearance"
+              aria-selected={settingsTab === "appearance"}
+              tabIndex={settingsTab === "appearance" ? 0 : -1}
               onClick={() => setSettingsTab("appearance")}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg>
@@ -933,53 +958,26 @@ function App() {
             </button>
             <button
               type="button"
-              className={`settings-nav-item${settingsTab === "diff" ? " selected" : ""} ${stylex.props(styles.settingsNavItem).className}`}
-              aria-current={settingsTab === "diff" ? "page" : undefined}
+              className={`settings-nav-item${settingsTab === "diff" ? " selected" : ""} ${stylex.props(styles.settingsNavItem, settingsTab === "diff" && styles.settingsNavItemSelected).className}`}
+              role="tab"
+              id="settings-tab-diff"
+              aria-controls="settings-panel-diff"
+              aria-selected={settingsTab === "diff"}
+              tabIndex={settingsTab === "diff" ? 0 : -1}
               onClick={() => setSettingsTab("diff")}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3 4 7l4 4M4 7h12M16 21l4-4-4-4m4 4H8" /></svg>
               Diff
             </button>
           </nav>
-          <section hidden={settingsTab !== "appearance"} className={`settings-content ${stylex.props(styles.settingsContent).className}`} aria-label="Appearance settings">
-            <section className="appearance-setting" aria-labelledby="settings-sidebar-title">
-              <h4 id="settings-sidebar-title">Sidebar</h4>
-              <p>Choose where the review sidebar appears.</p>
-              <div className={`layout-choices ${stylex.props(styles.layoutChoices).className}`} role="radiogroup" aria-label="Sidebar position">
-                {(["left", "right"] as const).map(side => (
-                  <label className={`layout-choice ${stylex.props(styles.layoutChoice).className}${sidebarSide === side ? " selected" : ""}`} key={side}>
-                    <input
-                      type="radio"
-                      name="sidebar-position"
-                      value={side}
-                      checked={sidebarSide === side}
-                      onChange={() => setSidebarSide(side)}
-                    />
-                    <span className={`layout-choice-heading ${stylex.props(styles.layoutChoiceHeading).className}`}>
-                      <span className={`layout-choice-label ${stylex.props(styles.layoutChoiceLabel).className}`}>Sidebar on the {side}</span>
-                      <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
-                        {sidebarSide === side && <svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8" /></svg>}
-                      </span>
-                    </span>
-                    <span className={`layout-preview layout-preview-${side} ${stylex.props(styles.layoutPreview, side === "right" && styles.layoutPreviewRight).className}`} aria-hidden="true">
-                      <span className={`layout-preview-chrome ${stylex.props(styles.layoutPreviewChrome).className}`}><i /><i /><i /></span>
-                      <span className={`layout-preview-sidebar ${stylex.props(styles.layoutPreviewSidebar).className}`}><i /><i /><i /><i /></span>
-                      <span className={`layout-preview-main ${stylex.props(styles.layoutPreviewMain).className}`}>
-                        <i /><i /><i /><i /><i /><i />
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </section>
-            <section className="appearance-setting" aria-labelledby="settings-theme-title">
-              <h4 id="settings-theme-title">Theme</h4>
-              <p>Choose the color mode for the review workspace.</p>
+          <section hidden={settingsTab !== "appearance"} id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" className={`settings-content ${stylex.props(styles.settingsContent).className}`} aria-label="Appearance settings">
+            <section className="appearance-setting compact-setting" aria-labelledby="settings-theme-title">
+              <h4 id="settings-theme-title">Color mode</h4>
+              <p>Use a light, dark, or system appearance.</p>
               <div className={`theme-choices ${stylex.props(styles.themeChoices).className}`} role="radiogroup" aria-label="Color theme">
                 {(["system", "light", "dark"] as const).map(theme => (
-                  <label className={`theme-choice ${stylex.props(styles.themeChoice).className}${themePreference === theme ? " selected" : ""}`} key={theme}>
+                  <label className={`theme-choice ${stylex.props(styles.themeChoice, themePreference === theme && styles.settingsChoiceSelected).className}${themePreference === theme ? " selected" : ""}`} key={theme}>
                     <input type="radio" name="color-theme" value={theme} checked={themePreference === theme} onChange={() => setThemePreference(theme)} />
-                    <span className={`theme-swatch theme-swatch-${theme} ${stylex.props(styles.themeSwatch, theme === "dark" && styles.themeSwatchDark, theme === "light" && styles.themeSwatchLight, theme === "system" && styles.themeSwatchSystem).className}`} aria-hidden="true"><i /><i /></span>
                     <span className={`layout-choice-heading ${stylex.props(styles.layoutChoiceHeading).className}`}>
                       <span className={`theme-choice-label ${stylex.props(styles.themeChoiceLabel).className}`}>{theme[0].toUpperCase() + theme.slice(1)}</span>
                       <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
@@ -992,10 +990,10 @@ function App() {
             </section>
             <section className="appearance-setting" aria-labelledby="settings-palette-title">
               <h4 id="settings-palette-title">Color palette</h4>
-              <p>Pair workspace surfaces and syntax highlighting across dark and light modes.</p>
+              <p>Workspace and code colors. Switch quickly with Shift+T.</p>
               <div className={stylex.props(styles.paletteChoices).className} role="radiogroup" aria-label="Color palette">
                 {THEME_PALETTES.map(palette => (
-                  <label className={`palette-choice ${stylex.props(styles.densityChoice, styles.paletteChoice).className}${paletteId === palette.id ? " selected" : ""}`} key={palette.id}>
+                  <label className={`palette-choice ${stylex.props(styles.densityChoice, styles.paletteChoice, paletteId === palette.id && styles.settingsChoiceSelected).className}${paletteId === palette.id ? " selected" : ""}`} key={palette.id}>
                     <input type="radio" name="color-palette" value={palette.id} checked={paletteId === palette.id} onChange={() => setPaletteId(palette.id)} />
                     <svg className={stylex.props(styles.palettePreview).className} viewBox="0 0 180 64" preserveAspectRatio="none" aria-hidden="true" style={{ background: effectiveTheme === "light" ? palette.lightSwatchBg : palette.darkSwatchBg }}>
                       <path d="M42 0v64M0 12h180" stroke={palette.accentSwatch} strokeOpacity=".25" />
@@ -1015,12 +1013,12 @@ function App() {
                 ))}
               </div>
             </section>
-            <section className="appearance-setting" aria-labelledby="settings-density-title">
+            <section className="appearance-setting compact-setting" aria-labelledby="settings-density-title">
               <h4 id="settings-density-title">Display density</h4>
-              <p>Automatic uses compact spacing in smaller panes and comfortable spacing in larger panes.</p>
+              <p>Automatic adapts spacing to the window.</p>
               <div className={stylex.props(styles.densityChoices).className} role="radiogroup" aria-label="Display density">
                 {(["auto", "comfortable", "compact"] as const).map(option => (
-                  <label className={`density-choice ${stylex.props(styles.densityChoice).className}${densityPreference === option ? " selected" : ""}`} key={option}>
+                  <label className={`density-choice ${stylex.props(styles.densityChoice, densityPreference === option && styles.settingsChoiceSelected).className}${densityPreference === option ? " selected" : ""}`} key={option}>
                     <input type="radio" name="display-density" value={option} checked={densityPreference === option} onChange={() => setDensity(option)} />
                     <span className={stylex.props(styles.themeChoiceLabel).className}>{option === "auto" ? "Automatic" : option[0].toUpperCase() + option.slice(1)}</span>
                     <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
@@ -1030,17 +1028,40 @@ function App() {
                 ))}
               </div>
             </section>
+            <section className="appearance-setting compact-setting" aria-labelledby="settings-sidebar-title">
+              <h4 id="settings-sidebar-title">Sidebar</h4>
+              <p>Choose where the review sidebar appears.</p>
+              <div className={`layout-choices ${stylex.props(styles.layoutChoices).className}`} role="radiogroup" aria-label="Sidebar position">
+                {(["left", "right"] as const).map(side => (
+                  <label className={`layout-choice ${stylex.props(styles.layoutChoice, sidebarSide === side && styles.settingsChoiceSelected).className}${sidebarSide === side ? " selected" : ""}`} key={side}>
+                    <input
+                      type="radio"
+                      name="sidebar-position"
+                      value={side}
+                      checked={sidebarSide === side}
+                      onChange={() => setSidebarSide(side)}
+                    />
+                    <span className={`layout-choice-heading ${stylex.props(styles.layoutChoiceHeading).className}`}>
+                      <span className={`layout-choice-label ${stylex.props(styles.layoutChoiceLabel).className}`}>{side === "left" ? "Left" : "Right"}</span>
+                      <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
+                        {sidebarSide === side && <svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8" /></svg>}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </section>
           </section>
-          <section hidden={settingsTab !== "diff"} className={`settings-content ${stylex.props(styles.settingsContent).className}`} aria-label="Diff settings">
-            <section className="appearance-setting" aria-labelledby="settings-diff-style-title">
+          <section hidden={settingsTab !== "diff"} id="settings-panel-diff" role="tabpanel" aria-labelledby="settings-tab-diff" className={`settings-content ${stylex.props(styles.settingsContent).className}`} aria-label="Diff settings">
+            <section className="appearance-setting compact-setting" aria-labelledby="settings-diff-style-title">
               <h4 id="settings-diff-style-title">Diff layout</h4>
-              <p>Automatic shows side-by-side split diffs in wide windows and unified diffs in narrow panes.</p>
+              <p>Automatic uses split view when there is room.</p>
               <div className={stylex.props(styles.densityChoices).className} role="radiogroup" aria-label="Diff layout">
                 {(["auto", "unified", "split"] as const).map(option => (
-                  <label className={`diff-style-choice ${stylex.props(styles.densityChoice).className}${diffStylePreference === option ? " selected" : ""}`} key={option}>
+                  <label className={`diff-style-choice ${stylex.props(styles.densityChoice, diffStylePreference === option && styles.settingsChoiceSelected).className}${diffStylePreference === option ? " selected" : ""}`} key={option}>
                     <input type="radio" name="diff-layout" value={option} checked={diffStylePreference === option} onChange={() => setDiffStylePreference(option)} />
                     <span className={stylex.props(styles.themeChoiceLabel).className}>
-                      {option === "auto" ? `Automatic (${resolvedDiffStyle})` : option[0].toUpperCase() + option.slice(1)}
+                      {option === "auto" ? "Automatic" : option[0].toUpperCase() + option.slice(1)}
                     </span>
                     <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
                       {diffStylePreference === option && <svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8" /></svg>}
@@ -1059,8 +1080,8 @@ function App() {
                     <span className={stylex.props(styles.themeChoiceLabel).className}>Wrap long lines</span>
                     <span className={stylex.props(styles.toggleDescription).className}>Wrap overflowing diff lines instead of scrolling horizontally.</span>
                   </span>
-                  <span className={`toggle-switch ${stylex.props(styles.toggleSwitch).className}`} aria-hidden="true">
-                    <span className={`toggle-thumb ${stylex.props(styles.toggleThumb).className}`} />
+                  <span className={`toggle-switch ${stylex.props(styles.toggleSwitch, wrapLines && styles.toggleSwitchOn).className}`} aria-hidden="true">
+                    <span className={`toggle-thumb ${stylex.props(styles.toggleThumb, wrapLines && styles.toggleThumbOn).className}`} />
                   </span>
                 </label>
                 <label className={`toggle-card ${stylex.props(styles.toggleCard).className}${ignoreWhitespace ? " selected" : ""}`}>
@@ -1069,8 +1090,8 @@ function App() {
                     <span className={stylex.props(styles.themeChoiceLabel).className}>Ignore whitespace</span>
                     <span className={stylex.props(styles.toggleDescription).className}>Hide indentation and spacing-only edits from the diff.</span>
                   </span>
-                  <span className={`toggle-switch ${stylex.props(styles.toggleSwitch).className}`} aria-hidden="true">
-                    <span className={`toggle-thumb ${stylex.props(styles.toggleThumb).className}`} />
+                  <span className={`toggle-switch ${stylex.props(styles.toggleSwitch, ignoreWhitespace && styles.toggleSwitchOn).className}`} aria-hidden="true">
+                    <span className={`toggle-thumb ${stylex.props(styles.toggleThumb, ignoreWhitespace && styles.toggleThumbOn).className}`} />
                   </span>
                 </label>
               </div>

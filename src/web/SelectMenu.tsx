@@ -117,6 +117,7 @@ export function SelectMenu<T extends string = string>({
         data-open={open || undefined}
         className={`select-trigger select-trigger-${variant} ${stylex.props(
           styles.selectTrigger,
+          variant === "header" && styles.selectTriggerHeader,
           variant === "inline" && styles.selectTriggerInline,
         ).className}${className ? ` ${className}` : ""}`}
         onClick={() => {

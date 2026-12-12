@@ -52,9 +52,42 @@ export const styles = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: "8px",
-    flex: "1",
+    flex: "none",
     minWidth: "0",
     whiteSpace: "nowrap"
+  },
+  repositoryContext: {
+    display: "flex",
+    alignItems: "center",
+    flex: "1",
+    minWidth: "0",
+    gap: "10px",
+    paddingLeft: {
+      default: "14px",
+      "@media (max-width: 560px)": "2px"
+    },
+  },
+  repositoryName: {
+    minWidth: "0",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    fontSize: "13px",
+    fontWeight: "550",
+    color: "var(--text)",
+  },
+  repositoryBranch: {
+    display: {
+      default: "inline-flex",
+      "@media (max-width: 760px)": "none"
+    },
+    alignItems: "center",
+    gap: "4px",
+    minWidth: "0",
+    maxWidth: "35%",
+    color: "var(--muted)",
+    fontSize: "11px",
+    whiteSpace: "nowrap",
   },
   mobileTabs: {
     display: {
@@ -74,10 +107,10 @@ export const styles = stylex.create({
     },
     borderWidth: "1px",
     borderStyle: "solid",
-    borderColor: "var(--border)",
+    borderColor: "transparent",
     borderRadius: "6px",
-    backgroundColor: "var(--surface-inset)",
-    color: "var(--muted)",
+    backgroundColor: "transparent",
+    color: "var(--text-secondary)",
     fontSize: "12px",
     whiteSpace: "nowrap",
   },
@@ -92,7 +125,7 @@ export const styles = stylex.create({
     marginLeft: "6px",
     borderWidth: "1px",
     borderStyle: "solid",
-    borderColor: "var(--border)",
+    borderColor: "transparent",
     borderRadius: "4px",
     fontSize: "10px",
     lineHeight: "1",
@@ -129,6 +162,11 @@ export const styles = stylex.create({
     color: "var(--text)",
     fontSize: "12px",
     whiteSpace: "nowrap"
+  },
+  selectTriggerHeader: {
+    borderColor: "transparent",
+    backgroundColor: "transparent",
+    color: "var(--text-secondary)",
   },
   selectTriggerInline: {
     minWidth: "0",
@@ -328,16 +366,17 @@ export const styles = stylex.create({
   },
   settingsDialog: {
     width: {
-      default: "min(640px, calc(100vw - 32px))",
+      default: "min(680px, calc(100vw - 32px))",
       "@media (max-width: 560px)": "min(460px, calc(100vw - 20px))"
     },
     maxWidth: "none",
+    height: "min(680px, calc(100dvh - 32px))",
     maxHeight: {
       default: "calc(100vh - 32px)",
       "@media (max-width: 560px)": "calc(100vh - 20px)"
     },
     padding: "0",
-    overflow: "auto",
+    overflow: "hidden",
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: "var(--outline-border)",
@@ -354,6 +393,7 @@ export const styles = stylex.create({
   },
   settingsDialogHeader: {
     display: "flex",
+    flexShrink: "0",
     alignItems: "flex-start",
     justifyContent: "space-between",
     gap: "16px",
@@ -374,45 +414,29 @@ export const styles = stylex.create({
   },
   settingsDialogBody: {
     display: "grid",
-    gridTemplateColumns: {
-      default: "136px minmax(0, 1fr)",
-      "@media (max-width: 560px)": "1fr"
-    },
-    minHeight: {
-      default: "284px",
-      "@media (max-width: 560px)": "0"
-    }
+    flex: "1",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    gridTemplateRows: "auto minmax(0, 1fr)",
+    minHeight: "0"
   },
   settingsNav: {
     display: "flex",
-    flexDirection: {
-      default: "column",
-      "@media (max-width: 560px)": "row"
-    },
+    flexDirection: "row",
     gap: "4px",
     padding: {
-      default: "14px 9px",
-      "@media (max-width: 560px)": "9px 14px 0"
+      default: "8px 20px",
+      "@media (max-width: 560px)": "8px 14px"
     },
-    borderRightWidth: {
-      default: "1px",
-      "@media (max-width: 560px)": "0"
-    },
-    borderRightStyle: "solid",
-    borderRightColor: "var(--border)",
-    backgroundColor: {
-      default: "color-mix(in srgb, var(--surface-inset) 70%, transparent)",
-      "@media (max-width: 560px)": "transparent"
-    }
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--border)",
+    backgroundColor: "transparent"
   },
   settingsNavItem: {
     display: "flex",
     alignItems: "center",
     gap: "9px",
-    width: {
-      default: "100%",
-      "@media (max-width: 560px)": "auto"
-    },
+    width: "auto",
     minHeight: {
       default: "34px",
       "@media (max-width: 560px)": "30px"
@@ -436,10 +460,22 @@ export const styles = stylex.create({
   },
   settingsContent: {
     minWidth: "0",
+    minHeight: "0",
+    gridRow: "2",
+    overflowY: "auto",
+    scrollbarGutter: "stable",
     padding: {
       default: "19px 20px 20px",
       "@media (max-width: 560px)": "15px 14px 16px"
     }
+  },
+  settingsNavItemSelected: {
+    backgroundColor: "var(--selected)",
+    color: "var(--text)",
+  },
+  settingsChoiceSelected: {
+    borderColor: "var(--accent)",
+    backgroundColor: "color-mix(in srgb, var(--selected) 72%, var(--app-bg))",
   },
   layoutChoices: {
     display: "grid",
@@ -465,7 +501,7 @@ export const styles = stylex.create({
     borderStyle: "solid",
     borderColor: "var(--outline-border)",
     borderRadius: "7px",
-    backgroundColor: "var(--app-bg)",
+    backgroundColor: "transparent",
     cursor: "pointer",
     transition: {
       default: "transform 120ms var(--ease-out), border-color 120ms ease, background-color 120ms ease",
@@ -494,55 +530,6 @@ export const styles = stylex.create({
     borderRadius: "50%",
     color: "#19191b"
   },
-  layoutPreview: {
-    display: "grid",
-    gridTemplateAreas: "\"chrome chrome\" \"sidebar main\"",
-    gridTemplateColumns: "27% minmax(0, 1fr)",
-    gridTemplateRows: "10px minmax(0, 1fr)",
-    gap: "4px",
-    height: {
-      default: "72px",
-      "@media (max-width: 560px)": "60px"
-    },
-    padding: "6px",
-    overflow: "hidden",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: "var(--border)",
-    borderRadius: "5px",
-    backgroundColor: "var(--preview-bg)"
-  },
-  layoutPreviewRight: {
-    gridTemplateAreas: "\"chrome chrome\" \"main sidebar\"",
-    gridTemplateColumns: "minmax(0, 1fr) 27%"
-  },
-  layoutPreviewChrome: {
-    gridArea: "chrome",
-    display: "flex",
-    alignItems: "center",
-    gap: "3px",
-    borderBottomWidth: "1px",
-    borderBottomStyle: "solid",
-    borderBottomColor: "#ffffff10"
-  },
-  layoutPreviewSidebar: {
-    gridArea: "sidebar",
-    display: "flex",
-    flexDirection: "column",
-    gap: "5px",
-    padding: "6px 4px",
-    borderRadius: "2px",
-    backgroundColor: "var(--preview-sidebar)"
-  },
-  layoutPreviewMain: {
-    gridArea: "main",
-    display: "flex",
-    flexDirection: "column",
-    gap: "5px",
-    padding: "7px",
-    borderRadius: "2px",
-    backgroundColor: "var(--preview-main)"
-  },
   themeChoices: {
     display: "grid",
     gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
@@ -565,38 +552,12 @@ export const styles = stylex.create({
     borderStyle: "solid",
     borderColor: "var(--outline-border)",
     borderRadius: "7px",
-    backgroundColor: "var(--app-bg)",
+    backgroundColor: "transparent",
     cursor: "pointer",
     transition: {
       default: "border-color 120ms ease, background-color 120ms ease, transform 120ms var(--ease-out)",
       "@media (prefers-reduced-motion: reduce)": "none"
     }
-  },
-  themeSwatch: {
-    display: "flex",
-    gap: "4px",
-    height: {
-      default: "60px",
-      "@media (max-width: 560px)": "48px"
-    },
-    padding: "6px",
-    overflow: "hidden",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: "var(--border)",
-    borderRadius: "4px"
-  },
-  themeSwatchDark: {
-    backgroundColor: "#19191b",
-    color: "#a5a5af"
-  },
-  themeSwatchLight: {
-    backgroundColor: "#f4f4f6",
-    color: "#73737c"
-  },
-  themeSwatchSystem: {
-    backgroundImage: "linear-gradient(90deg, #19191b 0 50%, #f4f4f6 50%)",
-    color: "#8e8e98"
   },
   themeChoiceLabel: {
     color: "var(--text)",
@@ -605,7 +566,10 @@ export const styles = stylex.create({
   },
   densityChoices: {
     display: "grid",
-    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gridTemplateColumns: {
+      default: "repeat(3, minmax(0, 1fr))",
+      "@media (max-width: 420px)": "1fr"
+    },
     gap: {
       default: "8px",
       "@media (max-width: 560px)": "6px"
@@ -621,9 +585,9 @@ export const styles = stylex.create({
     padding: "9px 11px",
     borderWidth: "1px",
     borderStyle: "solid",
-    borderColor: "var(--outline-border)",
+    borderColor: "var(--border)",
     borderRadius: "7px",
-    backgroundColor: "var(--app-bg)",
+    backgroundColor: "transparent",
     cursor: "pointer",
     transition: {
       default: "border-color 120ms ease, background-color 120ms ease, transform 120ms var(--ease-out)",
@@ -633,8 +597,8 @@ export const styles = stylex.create({
   paletteChoices: {
     display: "grid",
     gridTemplateColumns: {
-      default: "repeat(2, minmax(0, 1fr))",
-      "@media (max-width: 420px)": "1fr"
+      default: "repeat(3, minmax(0, 1fr))",
+      "@media (max-width: 560px)": "repeat(2, minmax(0, 1fr))"
     },
     gap: {
       default: "8px",
@@ -655,7 +619,7 @@ export const styles = stylex.create({
   },
   palettePreview: {
     width: "100%",
-    height: "64px",
+    height: "44px",
     borderRadius: "4px",
     borderWidth: "1px",
     borderStyle: "solid",
@@ -679,12 +643,13 @@ export const styles = stylex.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: "14px",
-    padding: "10px 12px",
-    borderWidth: "1px",
+    padding: "12px 0",
+    borderWidth: "0",
+    borderBottomWidth: "1px",
     borderStyle: "solid",
-    borderColor: "var(--outline-border)",
-    borderRadius: "7px",
-    backgroundColor: "var(--app-bg)",
+    borderColor: "var(--border)",
+    borderRadius: "0",
+    backgroundColor: "transparent",
     cursor: "pointer",
     transition: {
       default: "border-color 120ms ease, background-color 120ms ease, transform 120ms var(--ease-out)",
@@ -730,6 +695,14 @@ export const styles = stylex.create({
       default: "transform 150ms var(--ease-out), background-color 140ms ease",
       "@media (prefers-reduced-motion: reduce)": "none"
     }
+  },
+  toggleSwitchOn: {
+    backgroundColor: "var(--accent-strong)",
+    borderColor: "var(--accent-strong)",
+  },
+  toggleThumbOn: {
+    transform: "translateX(14px)",
+    backgroundColor: "var(--accent-contrast)",
   },
   shortcutList: {
     display: "flex",

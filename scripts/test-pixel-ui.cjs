@@ -35,6 +35,9 @@ async function checkViewer() {
     const expect = (code, label) => wait(() => evaluate(code), label);
     await expect('document.querySelector("article diffs-container")?.shadowRoot?.querySelector("[data-line]") != null', 'diff rendered');
     await expect('innerWidth > 0 && innerHeight > 0', 'nonzero Pixel viewport');
+    await expect(`document.querySelector('.repository-name')?.textContent.trim() === 'repo'`, 'header names the repository');
+    await expect(`document.querySelector('.repository-branch')?.getAttribute('aria-label').startsWith('Branch: ')`, 'header identifies the branch');
+    await expect(`['.header-search', '.scope-select-trigger'].every(selector => getComputedStyle(document.querySelector(selector)).backgroundColor === 'rgba(0, 0, 0, 0)')`, 'header actions have quiet resting surfaces');
     await evaluate(`window.testKeys = []; window.addEventListener('keydown', event => window.testKeys.push({key:event.key,ctrl:event.ctrlKey,meta:event.metaKey,shift:event.shiftKey}), true)`);
     const identity = JSON.parse(await fs.readFile(join(scratch, 'pane.json'), 'utf8'));
     for (const [columns, rows, cell_width_px, cell_height_px] of [[120, 40, 8, 16], [60, 20, 16, 32]]) {
@@ -130,21 +133,43 @@ async function checkViewer() {
     await expect('document.documentElement.dataset.theme === "dark"', 'dark theme command');
     await command('Settings: Open');
     await expect('document.querySelector(".settings-dialog[open]") != null', 'settings command');
-    const settingsStyle = await evaluate(`(() => Object.fromEntries(['.settings-dialog', '.settings-nav', '.layout-choice', '.layout-preview', '.theme-choice', '.theme-swatch'].map(selector => { const style = getComputedStyle(document.querySelector(selector)); return [selector, {borderTopWidth: style.borderTopWidth, backgroundColor: style.backgroundColor}]; })))()`);
-    // The settings nav intentionally drops its tint in narrow (≤560px) panes.
-    if (await evaluate('innerWidth > 560')) assert.notEqual(settingsStyle['.settings-nav'].backgroundColor, 'rgba(0, 0, 0, 0)');
+    const settingsStyle = await evaluate(`(() => Object.fromEntries(['.settings-dialog', '.settings-nav', '.theme-choice'].map(selector => { const style = getComputedStyle(document.querySelector(selector)); return [selector, {borderTopWidth: style.borderTopWidth, backgroundColor: style.backgroundColor}]; })))()`);
     assert.deepEqual(settingsStyle, {
       '.settings-dialog': { borderTopWidth: '1px', backgroundColor: 'rgb(34, 34, 37)' },
-      '.settings-nav': { borderTopWidth: '0px', backgroundColor: settingsStyle['.settings-nav'].backgroundColor },
-      '.layout-choice': { borderTopWidth: '1px', backgroundColor: 'rgb(25, 25, 27)' },
-      '.layout-preview': { borderTopWidth: '1px', backgroundColor: 'rgb(17, 17, 19)' },
-      '.theme-choice': { borderTopWidth: '1px', backgroundColor: 'rgb(25, 25, 27)' },
-      '.theme-swatch': { borderTopWidth: '1px', backgroundColor: 'rgba(0, 0, 0, 0)' },
+      '.settings-nav': { borderTopWidth: '0px', backgroundColor: 'rgba(0, 0, 0, 0)' },
+      '.theme-choice': { borderTopWidth: '1px', backgroundColor: 'rgba(0, 0, 0, 0)' },
     });
+    await expect(`getComputedStyle(document.querySelector('.palette-choice.selected')).borderColor !== getComputedStyle(document.querySelector('.palette-choice:not(.selected)')).borderColor`, 'selected palette has a distinct border');
+    await expect(`getComputedStyle(document.querySelector('.settings-nav-item.selected')).backgroundColor !== getComputedStyle(document.querySelector('.settings-nav-item:not(.selected)')).backgroundColor`, 'active settings tab has a distinct surface');
+    await evaluate(`document.querySelector('#settings-tab-appearance').focus()`);
+    await key('right');
+    await expect(`document.activeElement?.id === 'settings-tab-diff' && !document.querySelector('#settings-panel-diff').hidden && document.querySelector('#settings-panel-appearance').hidden`, 'arrow key switches settings tab and focus');
+    await expect(`getComputedStyle(document.querySelector('.toggle-card .toggle-thumb')).transform === 'matrix(1, 0, 0, 1, 14, 0)'`, 'enabled switch thumb matches its checked state');
+    await evaluate(`document.querySelector('.toggle-card input').focus()`);
+    await key('space');
+    await expect(`!document.querySelector('.toggle-card input').checked && getComputedStyle(document.querySelector('.toggle-card .toggle-thumb')).transform === 'matrix(1, 0, 0, 1, 0, 0)'`, 'keyboard toggles the switch off visually and functionally');
+    await key('space');
+    await expect(`document.querySelector('.toggle-card input').checked`, 'restore wrapping');
+    await evaluate(`document.querySelector('#settings-tab-diff').focus()`);
+    await key('home');
+    await expect(`document.activeElement?.id === 'settings-tab-appearance' && !document.querySelector('#settings-panel-appearance').hidden`, 'Home restores appearance tab');
+    await evaluate(`document.querySelector('input[name="color-theme"][value="dark"]').focus()`);
+    await key('left');
+    await expect(`document.documentElement.dataset.theme === 'light'`, 'native radio keys apply light mode');
+    await key('right');
+    await expect(`document.documentElement.dataset.theme === 'dark'`, 'native radio keys restore dark mode');
+    await evaluate(`document.querySelector('#settings-panel-appearance').scrollTop = 10000`);
+    await expect(`(() => { const dialog = document.querySelector('.settings-dialog'); const nav = document.querySelector('.settings-nav').getBoundingClientRect(); return dialog.scrollTop === 0 && nav.top > dialog.getBoundingClientRect().top && nav.bottom < dialog.getBoundingClientRect().bottom; })()`, 'settings header and tabs remain visible while content scrolls');
+    await evaluate(`document.querySelector('#settings-panel-appearance').scrollTop = 0`);
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
     await fs.writeFile(join(scratch, 'pixel-settings.png'), (await page.capturePage()).toPNG());
     await key('escape');
     await expect('!document.querySelector("dialog[open]")', 'settings closed');
+    await evaluate(`(() => { const trigger = document.querySelector('button[aria-label="Sidebar settings"]'); trigger.focus(); trigger.click(); })()`);
+    await expect(`document.querySelector('.settings-dialog').open`, 'settings button opens dialog');
+    await key('escape');
+    await expect(`!document.querySelector('.settings-dialog').open`, 'settings button dialog closes');
+    await expect(`document.activeElement?.getAttribute('aria-label') === 'Sidebar settings'`, 'settings restores focus to its trigger');
     passed.push('Cmd+Shift+P / Ctrl+Shift+P, theme and settings commands');
     await openFile('review.ts');
     await expect('!document.querySelector(".diff-content").hidden && document.querySelector(".source-content").hidden', 'changed file opens diff');
@@ -173,6 +198,20 @@ async function checkViewer() {
       await expect('!document.querySelector(".quick-switcher")', 'themed picker dismissed');
     }
     passed.push('light/dark picker layout in compact and desktop Pixel viewports');
+    await run('rex', ['block', 'call', '-s', identity.session, '-b', identity.block, 'resize', JSON.stringify({ columns: 40, rows: 40, cell_width_px: 8, cell_height_px: 16 })]);
+    await expect('innerWidth <= 420', 'narrow header viewport');
+    await expect(`Array.from(document.querySelector('.app-header').children).every(element => { const rect = element.getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; })`, 'header context and actions fit narrow panes');
+    await fs.writeFile(join(scratch, 'pixel-header-narrow.png'), (await page.capturePage()).toPNG());
+    await command('Settings: Open');
+    await expect(`(() => { const dialog = document.querySelector('.settings-dialog'); const panel = document.querySelector('#settings-panel-appearance'); const rect = dialog.getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight && panel.scrollWidth <= panel.clientWidth; })()`, 'settings fit narrow viewport without horizontal scrolling');
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    await fs.writeFile(join(scratch, 'pixel-settings-narrow.png'), (await page.capturePage()).toPNG());
+    await key('escape');
+    await expect(`!document.querySelector('.settings-dialog').open`, 'narrow settings close');
+    await run('rex', ['block', 'call', '-s', identity.session, '-b', identity.block, 'resize', JSON.stringify({ columns: 140, rows: 50, cell_width_px: 8, cell_height_px: 16 })]);
+    await expect('innerWidth >= 1000', 'restore desktop viewport');
+    await fs.writeFile(join(scratch, 'pixel-header-desktop.png'), (await page.capturePage()).toPNG());
+    passed.push('repository context and quiet header controls fit narrow and desktop panes');
     const cursor = selector => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).cursor`);
     assert.equal(await cursor('.app-header > button'), 'pointer');
     assert.equal(await cursor('.explorer-tab-select'), 'pointer');
