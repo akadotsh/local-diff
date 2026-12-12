@@ -1,6 +1,6 @@
 {
   "name": "@akadotsh/local-diff",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "bin": {
     "local-diff": "./dist-node/cli.js"
