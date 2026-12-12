@@ -490,4 +490,36 @@ describe('repository explorer', () => {
     const result = await (await app(request('/api/files'))).json() as { paths: string[] };
     assert.equal(result.paths.length, 3003);
   });
+
+  test('supports ignoreWhitespace on /api/diff and loads context files for partial diff hydration', async () => {
+    await writeFile(join(root, 'mod.txt'), '  before  \n');
+    const app = createApp(root, 'test-token');
+    const regular = await (await app(request('/api/diff?mode=all'))).json() as { patch: string };
+    assert.ok(regular.patch.includes('mod.txt'));
+    const ignored = await (await app(request('/api/diff?mode=all&ignoreWhitespace=1'))).json() as { patch: string };
+    assert.equal(ignored.patch, '');
+
+    await writeFile(join(root, 'mod.txt'), 'staged\n');
+    git('add', 'mod.txt');
+    await writeFile(join(root, 'mod.txt'), 'working\n');
+
+    assert.deepEqual(await (await app(request('/api/diff-files?mode=all&path=mod.txt'))).json(), {
+      oldFile: { name: 'mod.txt', contents: 'before\n' },
+      newFile: { name: 'mod.txt', contents: 'working\n' },
+    });
+    assert.deepEqual(await (await app(request('/api/diff-files?mode=working&path=mod.txt'))).json(), {
+      oldFile: { name: 'mod.txt', contents: 'staged\n' },
+      newFile: { name: 'mod.txt', contents: 'working\n' },
+    });
+    assert.deepEqual(await (await app(request('/api/diff-files?mode=staged&path=mod.txt'))).json(), {
+      oldFile: { name: 'mod.txt', contents: 'before\n' },
+      newFile: { name: 'mod.txt', contents: 'staged\n' },
+    });
+    assert.deepEqual(await (await app(request('/api/diff-files?mode=all&path=mod.txt&pureRename=1'))).json(), {
+      oldFile: null,
+      newFile: { name: 'mod.txt', contents: 'working\n' },
+    });
+    assert.equal((await app(new Request('http://localhost/api/diff-files?mode=all&path=mod.txt'))).status, 403);
+    assert.equal((await app(request('/api/diff-files?mode=all&path=../secret'))).status, 400);
+  });
 });

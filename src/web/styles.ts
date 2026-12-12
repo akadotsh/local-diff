@@ -384,6 +384,12 @@ export const styles = stylex.create({
     }
   },
   settingsNav: {
+    display: "flex",
+    flexDirection: {
+      default: "column",
+      "@media (max-width: 560px)": "row"
+    },
+    gap: "4px",
     padding: {
       default: "14px 9px",
       "@media (max-width: 560px)": "9px 14px 0"
@@ -623,6 +629,132 @@ export const styles = stylex.create({
       default: "border-color 120ms ease, background-color 120ms ease, transform 120ms var(--ease-out)",
       "@media (prefers-reduced-motion: reduce)": "none"
     }
+  },
+  paletteChoices: {
+    display: "grid",
+    gridTemplateColumns: {
+      default: "repeat(2, minmax(0, 1fr))",
+      "@media (max-width: 420px)": "1fr"
+    },
+    gap: {
+      default: "8px",
+      "@media (max-width: 560px)": "6px"
+    }
+  },
+  paletteChoiceLeading: {
+    display: "flex",
+    alignItems: "center",
+    gap: "9px",
+    minWidth: "0",
+    justifyContent: "space-between"
+  },
+  paletteChoice: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: "9px"
+  },
+  palettePreview: {
+    width: "100%",
+    height: "64px",
+    borderRadius: "4px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)"
+  },
+  paletteDescription: {
+    display: "block",
+    marginTop: "2px",
+    fontSize: "10px",
+    fontWeight: "400",
+    color: "var(--muted)"
+  },
+  toggleList: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px"
+  },
+  toggleCard: {
+    position: "relative",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "14px",
+    padding: "10px 12px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)",
+    borderRadius: "7px",
+    backgroundColor: "var(--app-bg)",
+    cursor: "pointer",
+    transition: {
+      default: "border-color 120ms ease, background-color 120ms ease, transform 120ms var(--ease-out)",
+      "@media (prefers-reduced-motion: reduce)": "none"
+    }
+  },
+  toggleCopy: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "2px",
+    minWidth: "0"
+  },
+  toggleDescription: {
+    color: "var(--muted)",
+    fontSize: "11px",
+    lineHeight: "1.35"
+  },
+  toggleSwitch: {
+    position: "relative",
+    display: "inline-flex",
+    alignItems: "center",
+    flexShrink: "0",
+    width: "32px",
+    height: "18px",
+    padding: "2px",
+    borderRadius: "999px",
+    backgroundColor: "var(--control)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--outline-border)",
+    transition: {
+      default: "background-color 140ms ease, border-color 140ms ease",
+      "@media (prefers-reduced-motion: reduce)": "none"
+    }
+  },
+  toggleThumb: {
+    width: "12px",
+    height: "12px",
+    borderRadius: "50%",
+    backgroundColor: "var(--text-secondary)",
+    transform: "translateX(0)",
+    transition: {
+      default: "transform 150ms var(--ease-out), background-color 140ms ease",
+      "@media (prefers-reduced-motion: reduce)": "none"
+    }
+  },
+  shortcutList: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px"
+  },
+  shortcutRow: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "12px",
+    padding: "6px 10px",
+    borderRadius: "6px",
+    backgroundColor: "var(--app-bg)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--border)",
+    fontSize: "11.5px",
+    color: "var(--text-secondary)"
+  },
+  shortcutKeys: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "4px",
+    flexShrink: "0"
   },
   footerBranch: {
     marginLeft: "auto",

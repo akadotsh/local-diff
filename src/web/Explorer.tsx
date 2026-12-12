@@ -11,6 +11,7 @@ import { FileTree, useFileTree } from "@pierre/trees/react";
 import { InlineAgentComposer } from "./InlineAgentComposer";
 import { LoadingStatus } from "./LoadingStatus";
 import { fetchRepoListing, type RepoListing } from "./repoFiles";
+import type { ThemePalette } from "./palettes";
 
 type Listing = RepoListing;
 
@@ -20,13 +21,14 @@ function pathsEqual(a: readonly string[] | undefined, b: readonly string[]): boo
   return true;
 }
 const NO_LINE_ANNOTATIONS: LineAnnotation[] = [];
-const editorBackground = (theme: "dark" | "light") => theme === "light" ? "#ffffff" : "#19191b";
-const fileOptions = (theme: "dark" | "light", onPostRender: (node: HTMLElement) => void) => ({
-  theme: theme === "light" ? "pierre-light" : "pierre-dark",
+const editorBackground = (theme: "dark" | "light", palette: ThemePalette) =>
+  theme === "light" ? palette.lightDiffBg : palette.darkDiffBg;
+const fileOptions = (theme: "dark" | "light", palette: ThemePalette, onPostRender: (node: HTMLElement) => void) => ({
+  theme: theme === "light" ? palette.lightTheme : palette.darkTheme,
   themeType: theme,
   overflow: "scroll" as const,
   onPostRender,
-  unsafeCSS: `:host { --diffs-bg: ${editorBackground(theme)}; } [data-code] { scrollbar-width: none; } [data-code]::-webkit-scrollbar { display: none; }`,
+  unsafeCSS: `:host { --diffs-bg: ${editorBackground(theme, palette)}; } [data-code] { scrollbar-width: none; } [data-code]::-webkit-scrollbar { display: none; }`,
 });
 
 export type ExplorerHandle = { openFile: (path: string) => void; cycleTab: (direction: number) => void; closeTab: () => void };
@@ -36,11 +38,12 @@ export const Explorer = forwardRef<ExplorerHandle, {
   repoRoot?: string;
   active: boolean;
   theme: "dark" | "light";
+  palette: ThemePalette;
   repoRevision: number;
   pendingFile?: string;
   onPendingFileHandled?: () => void;
   onSelect: () => void;
-}>(function Explorer({ sidebar, token, repoRoot, active, theme, repoRevision, pendingFile, onPendingFileHandled, onSelect }, ref) {
+}>(function Explorer({ sidebar, token, repoRoot, active, theme, palette, repoRevision, pendingFile, onPendingFileHandled, onSelect }, ref) {
   const [listing, setListing] = useState<Listing>();
   const [error, setError] = useState("");
   const [tabState, setTabState] = useState<{ open: string[]; active?: string }>({ open: [] });
@@ -179,8 +182,8 @@ export const Explorer = forwardRef<ExplorerHandle, {
     [displayed, markdown, markdownPreview],
   );
   const fileViewerOptions = useMemo(
-    () => ({ ...fileOptions(theme, captureCode), enableLineSelection: true, onLineSelectionEnd: setSelectedLines }),
-    [theme, captureCode],
+    () => ({ ...fileOptions(theme, palette, captureCode), enableLineSelection: true, onLineSelectionEnd: setSelectedLines }),
+    [theme, palette, captureCode],
   );
   const annotations = useMemo<LineAnnotation[]>(
     () => selectedLines ? [{ lineNumber: selectedLines.end }] : NO_LINE_ANNOTATIONS,
@@ -217,15 +220,15 @@ export const Explorer = forwardRef<ExplorerHandle, {
         style={{
           colorScheme: theme,
           "--trees-padding-inline-override": "0px",
-          "--trees-theme-sidebar-bg": theme === "light" ? "#ffffff" : "#202022",
-          "--trees-theme-sidebar-fg": theme === "light" ? "#4b4b52" : "#bdbdc6",
-          "--trees-theme-list-active-selection-bg": theme === "light" ? "#18181b0d" : "#ffffff0b",
-          "--trees-theme-list-active-selection-fg": theme === "light" ? "#222225" : "#f0f0f3",
-          "--trees-theme-list-hover-bg": theme === "light" ? "#18181b08" : "#ffffff08",
+          "--trees-theme-sidebar-bg": "var(--surface)",
+          "--trees-theme-sidebar-fg": "var(--text-secondary)",
+          "--trees-theme-list-active-selection-bg": "var(--selected)",
+          "--trees-theme-list-active-selection-fg": "var(--text)",
+          "--trees-theme-list-hover-bg": "var(--hover)",
         } as React.CSSProperties}
       />
     </div>, sidebar)}
-    <section className={`source-content ${stylex.props(styles.sourceContent).className}`} style={{ background: editorBackground(theme) }} aria-label="File preview" hidden={!active}>
+    <section className={`source-content ${stylex.props(styles.sourceContent).className}`} style={{ background: editorBackground(theme, palette) }} aria-label="File preview" hidden={!active}>
       {tabs.length > 0 && <nav className={`explorer-tabs ${stylex.props(styles.explorerTabs).className}`} aria-label="Open files"
         onWheel={event => {
           const strip = event.currentTarget;

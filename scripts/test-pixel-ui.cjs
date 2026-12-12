@@ -73,10 +73,27 @@ async function checkViewer() {
     };
     await evaluate(`document.querySelector('button[aria-label="Go to file"]').focus()`);
     await openPicker('super+p');
+    await query('button');
+    await key('super+a');
+    await expect(`(() => { const input = document.querySelector('.quick-switcher input'); return input.selectionStart === 0 && input.selectionEnd === input.value.length; })()`, 'Cmd+A selects the entire file search query');
+    await page.insertText('review');
+    await expect(`document.querySelector('.quick-switcher input').value === 'review'`, 'typing replaces the selected query');
+    passed.push('Cmd+A selects the file search query and typing replaces it');
     await expect(`(() => { const rect = document.querySelector('.quick-switcher').getBoundingClientRect(); return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight; })()`, 'picker fits viewport');
     await key('escape');
     await expect('document.activeElement?.getAttribute("aria-label") === "Go to file"', 'Escape restores focus');
     await expect('!document.querySelector(".quick-switcher")', 'Escape unmounts picker');
+    for (const tag of ['input', 'textarea']) {
+      await evaluate(`(() => { const input = document.createElement('${tag}'); input.id = 'native-edit-check'; input.value = 'native editing'; document.body.append(input); input.focus(); })()`);
+      await key('super+a');
+      await expect(`(() => { const input = document.getElementById('native-edit-check'); return input.selectionStart === 0 && input.selectionEnd === input.value.length; })()`, 'native Cmd+A in plain ' + tag);
+      await page.insertText('replacement');
+      await expect(`document.getElementById('native-edit-check').value === 'replacement'`, 'native replacement in ' + tag);
+      await key('super+z');
+      await expect(`document.getElementById('native-edit-check').value === 'native editing'`, 'native undo in ' + tag);
+      await evaluate(`document.getElementById('native-edit-check').remove()`);
+    }
+    passed.push('native select-all, replacement and undo in ordinary inputs and textareas without app handlers');
     passed.push('Cmd+P through Rex/Pixel, viewport fit, Escape and focus restoration');
     await evaluate(`document.activeElement?.blur()`);
     await key('/');

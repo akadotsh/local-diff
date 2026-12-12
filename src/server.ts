@@ -104,21 +104,22 @@ async function addedFilesPatches(baseRoot: string, files: string[]) {
   return chunks.join('');
 }
 
-export async function getSnapshot(root: string, mode = 'all') {
+export async function getSnapshot(root: string, mode = 'all', options: { ignoreWhitespace?: boolean } = {}) {
   if (!['all', 'working', 'staged'].includes(mode)) throw new Error(`Unknown diff mode: ${mode}`);
   const baseRoot = await realpath(root);
+  const diffFlags = ['--no-ext-diff', '--binary', '--find-renames', ...(options.ignoreWhitespace ? ['-w'] : [])];
   let tracked = '';
   if (mode === 'all') {
     const head = await execCommand('git', ['rev-parse', '--verify', 'HEAD'], baseRoot, { ...process.env, GIT_OPTIONAL_LOCKS: '0' });
     if (head.error) throw head.error;
-    if (head.status === 0) tracked = await gitAsync(baseRoot, ['diff', 'HEAD', '--no-ext-diff', '--binary', '--find-renames']);
+    if (head.status === 0) tracked = await gitAsync(baseRoot, ['diff', 'HEAD', ...diffFlags]);
     else {
       const cached = (await gitAsync(baseRoot, ['ls-files', '--cached', '-z'])).split('\0').filter(Boolean);
       tracked = await addedFilesPatches(baseRoot, cached);
     }
   } else tracked = mode === 'staged'
-    ? await gitAsync(baseRoot, ['diff', '--cached', '--no-ext-diff', '--binary', '--find-renames'])
-    : await gitAsync(baseRoot, ['diff', '--no-ext-diff', '--binary', '--find-renames']);
+    ? await gitAsync(baseRoot, ['diff', '--cached', ...diffFlags])
+    : await gitAsync(baseRoot, ['diff', ...diffFlags]);
   const untracked = mode === 'staged' ? [] : (await gitAsync(baseRoot, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
   const [extra, branch] = await Promise.all([
     addedFilesPatches(baseRoot, untracked),
@@ -148,10 +149,28 @@ export async function repositoryFiles(root: string) {
   return { paths: [...new Set(listing.split('\0').filter(path => path && !path.split('/').includes('.git')))], statuses };
 }
 
-export async function repositoryFile(root: string, path: string) {
-  if (!path || isAbsolute(path) || /^[a-z]:/i.test(path) || (process.platform === 'win32' && path.includes('\\')) || path.includes('\0') || path.split('/').some(part => part === '..' || part === '.' || part === '.git' || !part)) {
-    return Response.json({ error: 'Expected a repository-relative file path' }, { status: 400 });
+function isSafeRepoPath(path: string) {
+  return Boolean(
+    path
+    && !isAbsolute(path)
+    && !/^[a-z]:/i.test(path)
+    && !(process.platform === 'win32' && path.includes('\\'))
+    && !path.includes('\0')
+    && !path.split('/').some(part => part === '..' || part === '.' || part === '.git' || !part),
+  );
+}
+
+function decodeUtf8Text(content: Uint8Array): { contents: string } | Response {
+  if (content.byteLength > 1_000_000) return Response.json({ error: 'File is too large to preview (1 MB limit)' }, { status: 413 });
+  if (content.includes(0)) return Response.json({ error: 'Binary files cannot be previewed' }, { status: 415 });
+  try {
+    return { contents: new TextDecoder('utf-8', { fatal: true }).decode(content) };
+  } catch {
+    return Response.json({ error: 'File is binary or is not UTF-8 text' }, { status: 415 });
   }
+}
+
+async function readWorkingTreeText(root: string, path: string): Promise<{ contents: string } | Response> {
   try {
     const base = await realpath(root);
     const target = await realpath(resolve(base, path));
@@ -169,18 +188,70 @@ export async function repositoryFile(root: string, path: string) {
         if (!chunk.bytesRead) break;
         bytesRead += chunk.bytesRead;
       }
-      if (bytesRead > 1_000_000) return Response.json({ error: 'File is too large to preview (1 MB limit)' }, { status: 413 });
-      const content = bytes.subarray(0, bytesRead);
-      if (content.includes(0)) return Response.json({ error: 'Binary files cannot be previewed' }, { status: 415 });
-      let contents: string;
-      try { contents = new TextDecoder('utf-8', { fatal: true }).decode(content); }
-      catch { return Response.json({ error: 'File is binary or is not UTF-8 text' }, { status: 415 }); }
-      return Response.json({ name: path, contents });
+      return decodeUtf8Text(bytes.subarray(0, bytesRead));
     } finally { await handle.close(); }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return Response.json({ error: code === 'ENOENT' ? 'File no longer exists' : 'Could not read file' }, { status: code === 'ENOENT' ? 404 : 400 });
   }
+}
+
+async function readGitBlobText(root: string, revision: 'HEAD' | ':0', path: string): Promise<{ contents: string } | Response> {
+  const base = await realpath(root);
+  return new Promise(done => {
+    execFile(
+      'git',
+      ['cat-file', 'blob', `${revision}:${path}`],
+      { cwd: base, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, encoding: 'buffer', maxBuffer: 1_050_000 },
+      (error, stdout) => {
+        if (error) {
+          const isMaxBuffer = /maxBuffer/i.test(error.message);
+          done(Response.json(
+            { error: isMaxBuffer ? 'File is too large to preview (1 MB limit)' : 'File not found in Git revision' },
+            { status: isMaxBuffer ? 413 : 404 },
+          ));
+          return;
+        }
+        done(decodeUtf8Text(stdout));
+      },
+    );
+  });
+}
+
+export async function repositoryFile(root: string, path: string) {
+  if (!isSafeRepoPath(path)) {
+    return Response.json({ error: 'Expected a repository-relative file path' }, { status: 400 });
+  }
+  const result = await readWorkingTreeText(root, path);
+  if (result instanceof Response) return result;
+  return Response.json({ name: path, contents: result.contents });
+}
+
+export async function diffContextFiles(root: string, mode = 'all', newPath: string, oldPath = newPath, pureRename = false) {
+  if (!['all', 'working', 'staged'].includes(mode)) {
+    return Response.json({ error: `Unknown diff mode: ${mode}` }, { status: 400 });
+  }
+  if (!isSafeRepoPath(newPath) || (!pureRename && !isSafeRepoPath(oldPath))) {
+    return Response.json({ error: 'Expected a repository-relative file path' }, { status: 400 });
+  }
+  const readNew = mode === 'staged'
+    ? readGitBlobText(root, ':0', newPath)
+    : readWorkingTreeText(root, newPath);
+  if (pureRename) {
+    const newResult = await readNew;
+    if (newResult instanceof Response) return newResult;
+    return Response.json({ oldFile: null, newFile: { name: newPath, contents: newResult.contents } });
+  }
+  const readOld = mode === 'working'
+    ? readGitBlobText(root, ':0', oldPath)
+    : readGitBlobText(root, 'HEAD', oldPath);
+  const [oldResult, newResult] = await Promise.all([readOld, readNew]);
+  if (oldResult instanceof Response) return oldResult;
+  if (newResult instanceof Response) return newResult;
+  return Response.json({
+    oldFile: { name: oldPath, contents: oldResult.contents },
+    newFile: { name: newPath, contents: newResult.contents },
+  });
 }
 
 type RexRunner = (args: string[]) => CommandResult | Promise<CommandResult>;
@@ -399,8 +470,26 @@ export function createApp(
     }
     if (url.pathname === '/api/diff' && req.method === 'GET') {
       if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
-      try { return Response.json({ ...await getSnapshot(canonicalRoot, url.searchParams.get('mode') || 'all'), session: process.env.REX_SESSION || null }); }
+      try {
+        const ignoreWhitespace = url.searchParams.get('ignoreWhitespace') === '1';
+        return Response.json({
+          ...await getSnapshot(canonicalRoot, url.searchParams.get('mode') || 'all', { ignoreWhitespace }),
+          session: process.env.REX_SESSION || null,
+        });
+      }
       catch (error) { return Response.json({ error: String(error) }, { status: 400 }); }
+    }
+    if (url.pathname === '/api/diff-files' && req.method === 'GET') {
+      if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
+      try {
+        return await diffContextFiles(
+          canonicalRoot,
+          url.searchParams.get('mode') || 'all',
+          url.searchParams.get('path') || '',
+          url.searchParams.get('oldPath') || undefined,
+          url.searchParams.get('pureRename') === '1',
+        );
+      } catch (error) { return Response.json({ error: String(error) }, { status: 400 }); }
     }
     if (url.pathname === '/api/reviews' && req.method === 'GET') {
       if (!headerAuthorized) return new Response('Forbidden', { status: 403 });

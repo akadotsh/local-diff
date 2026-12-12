@@ -12,11 +12,12 @@ import React, {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { PatchDiff, Virtualizer, WorkerPoolContextProvider, useVirtualizer } from "@pierre/diffs/react";
+import { PatchDiff, Virtualizer, WorkerPoolContextProvider, useVirtualizer, useWorkerPool } from "@pierre/diffs/react";
 import { activeArticle } from "./activeArticle";
 import {
   DEFAULT_VIRTUAL_FILE_METRICS,
   type DiffLineAnnotation,
+  type FileDiffContentsLoader,
   type Virtualizer as DiffVirtualizer,
 } from "@pierre/diffs";
 import {
@@ -29,11 +30,23 @@ import {
 import "./style.css";
 import type { ExplorerHandle } from "./Explorer";
 import { InlineAgentComposer } from "./InlineAgentComposer";
-import { LoadingStatus } from "./LoadingStatus";
 import { QuickSwitcher, type QuickCommand } from "./QuickSwitcher";
+import { LoadingStatus } from "./LoadingStatus";
 import { SelectMenu } from "./SelectMenu";
 import { SidebarResize } from "./SidebarResize";
-import { compactViewportQuery, resolveDensity } from "./density";
+import {
+  compactViewportQuery,
+  resolveDensity,
+  resolveDiffStyle,
+  wideDiffViewportQuery,
+  type DiffStylePreference,
+} from "./density";
+import {
+  THEME_PALETTES,
+  resolvePalette,
+  type ThemePalette,
+  type ThemePaletteId,
+} from "./palettes";
 import { scrollArticleToTop } from "./virtualizerSync";
 
 const workerPoolOptions = {
@@ -43,8 +56,9 @@ const workerPoolOptions = {
   // worker pool and getPlainDiffAST() renders synchronously on frame 0 without blanking.
   mainThreadMaxCharacters: 0,
 };
+const initialPalette = resolvePalette(typeof localStorage !== "undefined" ? localStorage.getItem("local-diff-palette") : null);
 const workerHighlighterOptions = {
-  theme: { dark: "pierre-dark" as const, light: "pierre-light" as const },
+  theme: { dark: initialPalette.darkTheme, light: initialPalette.lightTheme },
 };
 
 const Explorer = lazy(() => import("./Explorer").then(m => ({ default: m.Explorer })));
@@ -76,9 +90,13 @@ const FileDiffArticle = memo(function FileDiffArticle({
   index,
   fileName,
   patch,
+  mode,
   isViewed,
   density,
   effectiveTheme,
+  palette,
+  resolvedDiffStyle,
+  wrapLines,
   diffMetrics,
   diffStyle,
   selectedRange,
@@ -93,9 +111,13 @@ const FileDiffArticle = memo(function FileDiffArticle({
   index: number;
   fileName: string;
   patch: string;
+  mode: string;
   isViewed: boolean;
   density: "comfortable" | "compact";
   effectiveTheme: ThemeMode;
+  palette: ThemePalette;
+  resolvedDiffStyle: "unified" | "split";
+  wrapLines: boolean;
   diffMetrics: typeof DEFAULT_VIRTUAL_FILE_METRICS;
   diffStyle: React.CSSProperties;
   selectedRange: DiffSelection | null;
@@ -107,17 +129,34 @@ const FileDiffArticle = memo(function FileDiffArticle({
   onCopy: (text: string) => void;
   onStatus: (status: string) => void;
 }) {
+  const loadDiffFiles = useCallback<FileDiffContentsLoader>(async fileDiff => {
+    const params = new URLSearchParams({ mode, path: fileDiff.name });
+    if (fileDiff.prevName && fileDiff.prevName !== fileDiff.name) {
+      params.set("oldPath", fileDiff.prevName);
+    }
+    if (fileDiff.type === "rename-pure") {
+      params.set("pureRename", "1");
+    }
+    const response = await fetch(`/api/diff-files?${params.toString()}`, { headers: authHeaders });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      throw new Error(payload?.error || `Could not load context for ${fileDiff.name}`);
+    }
+    return response.json();
+  }, [mode]);
+
   const options = useMemo(() => ({
-    unsafeCSS: `:host { --diffs-bg: ${effectiveTheme === "light" ? "#ffffff" : "#19191b"}; }`,
-    theme: effectiveTheme === "light" ? "pierre-light" : "pierre-dark",
+    unsafeCSS: `:host { --diffs-bg: ${effectiveTheme === "light" ? palette.lightDiffBg : palette.darkDiffBg}; }`,
+    theme: effectiveTheme === "light" ? palette.lightTheme : palette.darkTheme,
     themeType: effectiveTheme,
-    diffStyle: "unified" as const,
-    overflow: "wrap" as const,
+    diffStyle: resolvedDiffStyle,
+    overflow: (wrapLines ? "wrap" : "scroll") as "wrap" | "scroll",
     expandUnchanged: false,
     collapsedContextThreshold: 2,
+    loadDiffFiles,
     enableLineSelection: true,
     onLineSelectionEnd: (range: DiffSelection | null) => onSelectRange(range, patch),
-  }), [effectiveTheme, onSelectRange, patch]);
+  }), [effectiveTheme, palette, resolvedDiffStyle, wrapLines, loadDiffFiles, onSelectRange, patch]);
 
   const annotations = useMemo<DiffLineAnnotation[]>(() => selectedRange ? [{
     side: selectedRange.endSide ?? selectedRange.side ?? "additions",
@@ -190,6 +229,7 @@ function VirtualizerBridge({ virtualizerRef }: { virtualizerRef: React.MutableRe
 }
 
 function App() {
+  const workerPool = useWorkerPool();
   const virtualizerRef = useRef<DiffVirtualizer | undefined>(undefined);
   const suppressScrollActiveRef = useRef(false);
   const suppressScrollFrameRef = useRef<number | null>(null);
@@ -198,7 +238,7 @@ function App() {
   const [explorerOpened, setExplorerOpened] = useState(false);
   const explorerRef = useRef<ExplorerHandle>(null);
   const [pendingFile, setPendingFile] = useState<string>();
-  const [picker, setPicker] = useState<"files" | "commands" | null>(null);
+  const [picker, setPicker] = useState<"files" | "commands" | "palettes" | null>(null);
   const [data, setData] = useState<any>();
   const [loadError, setLoadError] = useState("");
   const loadController = useRef<AbortController | null>(null);
@@ -216,15 +256,26 @@ function App() {
   const [densityPreference, setDensity] = useState(() => localStorage.getItem("local-diff-density-preference") || "auto");
   const [compactViewport, setCompactViewport] = useState(() => matchMedia(compactViewportQuery).matches);
   const density = resolveDensity(densityPreference, compactViewport);
+  const [diffStylePreference, setDiffStylePreference] = useState<DiffStylePreference>(() => {
+    const saved = localStorage.getItem("local-diff-style-preference");
+    return saved === "unified" || saved === "split" || saved === "auto" ? saved : "auto";
+  });
+  const [wideDiffViewport, setWideDiffViewport] = useState(() => matchMedia(wideDiffViewportQuery).matches);
+  const resolvedDiffStyle = resolveDiffStyle(diffStylePreference, wideDiffViewport);
+  const [wrapLines, setWrapLines] = useState(() => localStorage.getItem("local-diff-wrap") !== "false");
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(() => localStorage.getItem("local-diff-ignore-whitespace") === "true");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarSide, setSidebarSide] = useState<"left" | "right">(
     () => localStorage.getItem("rex-review-sidebar-side") === "right" ? "right" : "left",
   );
   const [sidebarSettingsOpen, setSidebarSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"appearance" | "diff">("appearance");
   const [themePreference, setThemePreference] = useState<ThemePreference>(() => {
     const saved = localStorage.getItem("rex-review-theme");
     return saved === "system" || saved === "light" || saved === "dark" ? saved : "dark";
   });
+  const [paletteId, setPaletteId] = useState<ThemePaletteId>(() => resolvePalette(localStorage.getItem("local-diff-palette")).id);
+  const activePalette = useMemo(() => resolvePalette(paletteId), [paletteId]);
   const [systemTheme, setSystemTheme] = useState<ThemeMode>(() =>
     matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark",
   );
@@ -258,8 +309,24 @@ function App() {
     localStorage.setItem("local-diff-density-preference", densityPreference);
   }, [densityPreference]);
   useEffect(() => {
+    localStorage.setItem("local-diff-style-preference", diffStylePreference);
+  }, [diffStylePreference]);
+  useEffect(() => {
+    localStorage.setItem("local-diff-wrap", String(wrapLines));
+  }, [wrapLines]);
+  useEffect(() => {
+    localStorage.setItem("local-diff-ignore-whitespace", String(ignoreWhitespace));
+  }, [ignoreWhitespace]);
+  useEffect(() => {
     const query = matchMedia(compactViewportQuery);
     const update = () => setCompactViewport(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  useEffect(() => {
+    const query = matchMedia(wideDiffViewportQuery);
+    const update = () => setWideDiffViewport(query.matches);
     update();
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
@@ -275,9 +342,16 @@ function App() {
   }, []);
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = effectiveTheme;
+    document.documentElement.dataset.palette = activePalette.id;
     document.documentElement.style.colorScheme = effectiveTheme;
     localStorage.setItem("rex-review-theme", themePreference);
-  }, [effectiveTheme, themePreference]);
+    localStorage.setItem("local-diff-palette", activePalette.id);
+  }, [effectiveTheme, themePreference, activePalette]);
+  useEffect(() => {
+    void workerPool?.setRenderOptions({
+      theme: { dark: activePalette.darkTheme, light: activePalette.lightTheme },
+    });
+  }, [workerPool, activePalette]);
   useEffect(() => {
     const root = document.documentElement;
     const onPointerDown = () => {
@@ -305,6 +379,7 @@ function App() {
     loadController.current = controller;
     setLoadError("");
     const params = new URLSearchParams({ mode });
+    if (ignoreWhitespace) params.set("ignoreWhitespace", "1");
     return fetch(`/api/diff?${params.toString()}`, { headers: authHeaders, signal: controller.signal })
       .then(async response => {
         const next = await response.json();
@@ -314,7 +389,7 @@ function App() {
       .catch(error => {
         if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "Could not load changes.");
       });
-  }, [mode]);
+  }, [mode, ignoreWhitespace]);
   const loadRef = useRef(load);
   loadRef.current = load;
   useEffect(() => {
@@ -388,13 +463,58 @@ function App() {
     setPendingFile(undefined);
   }, [pendingFile, sidebarMode, fileNames, scrollToDiffIndex]);
   const clearPendingFile = useCallback(() => setPendingFile(undefined), []);
+  const jumpToFileOffset = useCallback((delta: 1 | -1) => {
+    if (!visibleFiles.length) return;
+    const currentName = activeFile && visibleFiles.some(file => file.name === activeFile)
+      ? activeFile
+      : visibleFiles[0].name;
+    const currentIndex = visibleFiles.findIndex(file => file.name === currentName);
+    const next = visibleFiles[Math.max(0, Math.min(visibleFiles.length - 1, currentIndex + delta))];
+    if (!next) return;
+    setSidebarMode("changes");
+    setMobileView("diff");
+    setActiveFile(next.name);
+    scrollToDiffIndex(next.index);
+  }, [visibleFiles, activeFile, scrollToDiffIndex]);
+  const toggleActiveFileViewed = useCallback(() => {
+    if (!visibleFiles.length) return;
+    const currentName = activeFile && visibleFiles.some(file => file.name === activeFile)
+      ? activeFile
+      : visibleFiles[0].name;
+    const currentIndex = visibleFiles.findIndex(file => file.name === currentName);
+    const willBeViewed = !viewed.has(currentName);
+    const nextViewed = new Set(viewed);
+    if (willBeViewed) nextViewed.add(currentName);
+    else nextViewed.delete(currentName);
+    setViewed(nextViewed);
+    if (!willBeViewed) {
+      setPendingFile(currentName);
+      return;
+    }
+    for (let step = 1; step < visibleFiles.length; step++) {
+      const candidate = visibleFiles[(currentIndex + step) % visibleFiles.length];
+      if (!nextViewed.has(candidate.name)) {
+        setActiveFile(candidate.name);
+        setPendingFile(candidate.name);
+        return;
+      }
+    }
+  }, [visibleFiles, activeFile, viewed]);
   const commands: QuickCommand[] = [
     { label: "Go to File", shortcut: `${fileShortcutLabel} / /`, run: () => setPicker("files") },
     { label: "View: Show Changes", run: () => { setSidebarMode("changes"); setMobileView("diff"); } },
     { label: "View: Show Explorer", run: () => { showExplorer(); setSidebarOpen(true); setMobileView("files"); } },
     { label: "View: Toggle Sidebar", shortcut: "[", run: () => setSidebarOpen(value => !value) },
-    { label: "Settings: Open", run: () => setSidebarSettingsOpen(true) },
+    { label: "Settings: Open", run: () => { setSettingsTab("appearance"); setSidebarSettingsOpen(true); } },
+    { label: "Settings: Diff Preferences", run: () => { setSettingsTab("diff"); setSidebarSettingsOpen(true); } },
+    { label: "Theme: Choose Palette", shortcut: "Shift+T", run: () => setPicker("palettes") },
     ...(["dark", "light", "system"] as const).map(theme => ({ label: `Theme: ${theme[0].toUpperCase()}${theme.slice(1)}`, run: () => setThemePreference(theme) })),
+    ...THEME_PALETTES.map(palette => ({ label: `Palette: ${palette.label}`, run: () => setPaletteId(palette.id) })),
+    { label: "Diff: Automatic Layout", run: () => setDiffStylePreference("auto") },
+    { label: "Diff: Unified View", run: () => setDiffStylePreference("unified") },
+    { label: "Diff: Split View", run: () => setDiffStylePreference("split") },
+    { label: wrapLines ? "Diff: Disable Line Wrap" : "Diff: Enable Line Wrap", run: () => setWrapLines(value => !value) },
+    { label: ignoreWhitespace ? "Diff: Show Whitespace Changes" : "Diff: Ignore Whitespace Changes", run: () => setIgnoreWhitespace(value => !value) },
     { label: "Layout: Move Sidebar Left", run: () => setSidebarSide("left") },
     { label: "Layout: Move Sidebar Right", run: () => setSidebarSide("right") },
     { label: "Density: Comfortable", run: () => setDensity("comfortable") },
@@ -403,6 +523,11 @@ function App() {
     { label: "Changes: All", run: () => setMode("all") },
     { label: "Changes: Working Tree", run: () => setMode("working") },
     { label: "Changes: Staged", run: () => setMode("staged") },
+    ...(sidebarMode === "changes" && visibleFiles.length > 0 ? [
+      { label: "Review: Next Changed File", shortcut: "j", run: () => jumpToFileOffset(1) },
+      { label: "Review: Previous Changed File", shortcut: "k", run: () => jumpToFileOffset(-1) },
+      { label: "Review: Toggle File Viewed", shortcut: "v", run: () => toggleActiveFileViewed() },
+    ] : []),
     ...(sidebarMode === "explorer" ? [
       { label: "Tabs: Next File", shortcut: "Ctrl+Tab", run: () => explorerRef.current?.cycleTab(1) },
       { label: "Tabs: Previous File", shortcut: "Ctrl+Shift+Tab", run: () => explorerRef.current?.cycleTab(-1) },
@@ -437,7 +562,10 @@ function App() {
         return;
       }
       if (!picker && !event.metaKey && !event.ctrlKey && !isEditableTarget(event)) {
-        if (event.key === "/" || event.key === "t") {
+        if (event.shiftKey && key === "t") {
+          event.preventDefault();
+          setPicker("palettes");
+        } else if (event.key === "/" || event.key === "t") {
           event.preventDefault();
           setPicker("files");
         } else if (event.key === "?" || event.key === ">") {
@@ -446,12 +574,23 @@ function App() {
         } else if (event.key === "[") {
           event.preventDefault();
           setSidebarOpen(value => !value);
+        } else if (sidebarMode === "changes" && visibleFiles.length > 0 && !event.shiftKey) {
+          if (event.key === "j") {
+            event.preventDefault();
+            jumpToFileOffset(1);
+          } else if (event.key === "k") {
+            event.preventDefault();
+            jumpToFileOffset(-1);
+          } else if (event.key === "v") {
+            event.preventDefault();
+            toggleActiveFileViewed();
+          }
         }
       }
     }
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
-  }, [picker, sidebarMode]);
+  }, [picker, sidebarMode, visibleFiles.length, jumpToFileOffset, toggleActiveFileViewed]);
   const copy = useCallback(async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -667,7 +806,7 @@ function App() {
         <section
           hidden={sidebarMode !== "changes"}
           className={`diff-content ${stylex.props(styles.diffContent).className}`}
-          style={{ "--diffs-surface": effectiveTheme === "light" ? "#ffffff" : "#19191b" } as React.CSSProperties}
+          style={{ "--diffs-surface": effectiveTheme === "light" ? activePalette.lightDiffBg : activePalette.darkDiffBg } as React.CSSProperties}
           aria-label="Diff viewer"
           onScrollCapture={(e) => {
             if (suppressScrollActiveRef.current) return;
@@ -699,9 +838,13 @@ function App() {
                 index={i}
                 fileName={fileNames[i]}
                 patch={f}
+                mode={mode}
                 isViewed={viewed.has(fileNames[i])}
                 density={density}
                 effectiveTheme={effectiveTheme}
+                palette={activePalette}
+                resolvedDiffStyle={resolvedDiffStyle}
+                wrapLines={wrapLines}
                 diffMetrics={diffMetrics}
                 diffStyle={diffStyle}
                 selectedRange={selection?.patch === f ? selection.range : null}
@@ -747,6 +890,7 @@ function App() {
               repoRoot={data?.root || ""}
               active={sidebarMode === "explorer"}
               theme={effectiveTheme}
+              palette={activePalette}
               repoRevision={repoRevision}
               pendingFile={sidebarMode === "explorer" ? pendingFile : undefined}
               onPendingFileHandled={clearPendingFile}
@@ -756,7 +900,7 @@ function App() {
         )}
       </main>
       {picker && (
-        <QuickSwitcher key={picker} mode={picker} token={token} repoRevision={repoRevision} changedFiles={fileNames} commands={commands} onFile={openQuickFile} onClose={() => setPicker(null)} />
+        <QuickSwitcher key={picker} mode={picker} token={token} repoRevision={repoRevision} changedFiles={fileNames} commands={picker === "palettes" ? THEME_PALETTES.map(palette => ({ label: palette.label, shortcut: palette.id === paletteId ? "Current" : undefined, run: () => setPaletteId(palette.id) })) : commands} onFile={openQuickFile} onClose={() => setPicker(null)} />
       )}
       <dialog
         ref={sidebarSettingsDialogRef}
@@ -778,12 +922,26 @@ function App() {
         </header>
         <div className={`settings-dialog-body ${stylex.props(styles.settingsDialogBody).className}`}>
           <nav className={`settings-nav ${stylex.props(styles.settingsNav).className}`} aria-label="Settings sections">
-            <span className={`settings-nav-item selected ${stylex.props(styles.settingsNavItem).className}`} aria-current="page">
+            <button
+              type="button"
+              className={`settings-nav-item${settingsTab === "appearance" ? " selected" : ""} ${stylex.props(styles.settingsNavItem).className}`}
+              aria-current={settingsTab === "appearance" ? "page" : undefined}
+              onClick={() => setSettingsTab("appearance")}
+            >
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></svg>
               Appearance
-            </span>
+            </button>
+            <button
+              type="button"
+              className={`settings-nav-item${settingsTab === "diff" ? " selected" : ""} ${stylex.props(styles.settingsNavItem).className}`}
+              aria-current={settingsTab === "diff" ? "page" : undefined}
+              onClick={() => setSettingsTab("diff")}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3 4 7l4 4M4 7h12M16 21l4-4-4-4m4 4H8" /></svg>
+              Diff
+            </button>
           </nav>
-          <section className={`settings-content ${stylex.props(styles.settingsContent).className}`} aria-label="Appearance settings">
+          <section hidden={settingsTab !== "appearance"} className={`settings-content ${stylex.props(styles.settingsContent).className}`} aria-label="Appearance settings">
             <section className="appearance-setting" aria-labelledby="settings-sidebar-title">
               <h4 id="settings-sidebar-title">Sidebar</h4>
               <p>Choose where the review sidebar appears.</p>
@@ -816,7 +974,7 @@ function App() {
             </section>
             <section className="appearance-setting" aria-labelledby="settings-theme-title">
               <h4 id="settings-theme-title">Theme</h4>
-              <p>Choose the color theme for the review workspace.</p>
+              <p>Choose the color mode for the review workspace.</p>
               <div className={`theme-choices ${stylex.props(styles.themeChoices).className}`} role="radiogroup" aria-label="Color theme">
                 {(["system", "light", "dark"] as const).map(theme => (
                   <label className={`theme-choice ${stylex.props(styles.themeChoice).className}${themePreference === theme ? " selected" : ""}`} key={theme}>
@@ -827,6 +985,31 @@ function App() {
                       <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
                         {themePreference === theme && <svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8" /></svg>}
                       </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </section>
+            <section className="appearance-setting" aria-labelledby="settings-palette-title">
+              <h4 id="settings-palette-title">Color palette</h4>
+              <p>Pair workspace surfaces and syntax highlighting across dark and light modes.</p>
+              <div className={stylex.props(styles.paletteChoices).className} role="radiogroup" aria-label="Color palette">
+                {THEME_PALETTES.map(palette => (
+                  <label className={`palette-choice ${stylex.props(styles.densityChoice, styles.paletteChoice).className}${paletteId === palette.id ? " selected" : ""}`} key={palette.id}>
+                    <input type="radio" name="color-palette" value={palette.id} checked={paletteId === palette.id} onChange={() => setPaletteId(palette.id)} />
+                    <svg className={stylex.props(styles.palettePreview).className} viewBox="0 0 180 64" preserveAspectRatio="none" aria-hidden="true" style={{ background: effectiveTheme === "light" ? palette.lightSwatchBg : palette.darkSwatchBg }}>
+                      <path d="M42 0v64M0 12h180" stroke={palette.accentSwatch} strokeOpacity=".25" />
+                      <path d="M8 22h23M8 30h18M8 38h21" stroke={palette.accentSwatch} strokeOpacity=".45" strokeWidth="3" />
+                      <path d="M53 23h38M60 33h56M60 43h32M53 53h8" stroke={palette.accentSwatch} strokeWidth="3" />
+                    </svg>
+                    <span className={stylex.props(styles.paletteChoiceLeading).className}>
+                      <span>
+                      <span className={stylex.props(styles.themeChoiceLabel).className}>{palette.label}</span>
+                      <small className={stylex.props(styles.paletteDescription).className}>{palette.description}</small>
+                      </span>
+                    <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
+                      {paletteId === palette.id && <svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8" /></svg>}
+                    </span>
                     </span>
                   </label>
                 ))}
@@ -845,6 +1028,73 @@ function App() {
                     </span>
                   </label>
                 ))}
+              </div>
+            </section>
+          </section>
+          <section hidden={settingsTab !== "diff"} className={`settings-content ${stylex.props(styles.settingsContent).className}`} aria-label="Diff settings">
+            <section className="appearance-setting" aria-labelledby="settings-diff-style-title">
+              <h4 id="settings-diff-style-title">Diff layout</h4>
+              <p>Automatic shows side-by-side split diffs in wide windows and unified diffs in narrow panes.</p>
+              <div className={stylex.props(styles.densityChoices).className} role="radiogroup" aria-label="Diff layout">
+                {(["auto", "unified", "split"] as const).map(option => (
+                  <label className={`diff-style-choice ${stylex.props(styles.densityChoice).className}${diffStylePreference === option ? " selected" : ""}`} key={option}>
+                    <input type="radio" name="diff-layout" value={option} checked={diffStylePreference === option} onChange={() => setDiffStylePreference(option)} />
+                    <span className={stylex.props(styles.themeChoiceLabel).className}>
+                      {option === "auto" ? `Automatic (${resolvedDiffStyle})` : option[0].toUpperCase() + option.slice(1)}
+                    </span>
+                    <span className={`layout-choice-radio ${stylex.props(styles.layoutChoiceRadio).className}`} aria-hidden="true">
+                      {diffStylePreference === option && <svg viewBox="0 0 20 20"><path d="m4 10 4 4 8-8" /></svg>}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </section>
+            <section className="appearance-setting" aria-labelledby="settings-reading-title">
+              <h4 id="settings-reading-title">Code reading</h4>
+              <p>Control how diff lines and whitespace changes are rendered.</p>
+              <div className={stylex.props(styles.toggleList).className}>
+                <label className={`toggle-card ${stylex.props(styles.toggleCard).className}${wrapLines ? " selected" : ""}`}>
+                  <input type="checkbox" checked={wrapLines} onChange={e => setWrapLines(e.target.checked)} />
+                  <span className={stylex.props(styles.toggleCopy).className}>
+                    <span className={stylex.props(styles.themeChoiceLabel).className}>Wrap long lines</span>
+                    <span className={stylex.props(styles.toggleDescription).className}>Wrap overflowing diff lines instead of scrolling horizontally.</span>
+                  </span>
+                  <span className={`toggle-switch ${stylex.props(styles.toggleSwitch).className}`} aria-hidden="true">
+                    <span className={`toggle-thumb ${stylex.props(styles.toggleThumb).className}`} />
+                  </span>
+                </label>
+                <label className={`toggle-card ${stylex.props(styles.toggleCard).className}${ignoreWhitespace ? " selected" : ""}`}>
+                  <input type="checkbox" checked={ignoreWhitespace} onChange={e => setIgnoreWhitespace(e.target.checked)} />
+                  <span className={stylex.props(styles.toggleCopy).className}>
+                    <span className={stylex.props(styles.themeChoiceLabel).className}>Ignore whitespace</span>
+                    <span className={stylex.props(styles.toggleDescription).className}>Hide indentation and spacing-only edits from the diff.</span>
+                  </span>
+                  <span className={`toggle-switch ${stylex.props(styles.toggleSwitch).className}`} aria-hidden="true">
+                    <span className={`toggle-thumb ${stylex.props(styles.toggleThumb).className}`} />
+                  </span>
+                </label>
+              </div>
+            </section>
+            <section className="appearance-setting" aria-labelledby="settings-shortcuts-title">
+              <h4 id="settings-shortcuts-title">Review shortcuts</h4>
+              <p>Single-key navigation while reviewing changes.</p>
+              <div className={stylex.props(styles.shortcutList).className}>
+                <div className={`shortcut-row ${stylex.props(styles.shortcutRow).className}`}>
+                  <span>Choose color palette</span>
+                  <span className={stylex.props(styles.shortcutKeys).className}><kbd>Shift</kbd><kbd>T</kbd></span>
+                </div>
+                <div className={`shortcut-row ${stylex.props(styles.shortcutRow).className}`}>
+                  <span>Next / previous changed file</span>
+                  <span className={stylex.props(styles.shortcutKeys).className}><kbd>j</kbd><kbd>k</kbd></span>
+                </div>
+                <div className={`shortcut-row ${stylex.props(styles.shortcutRow).className}`}>
+                  <span>Toggle viewed and jump to next</span>
+                  <span className={stylex.props(styles.shortcutKeys).className}><kbd>v</kbd></span>
+                </div>
+                <div className={`shortcut-row ${stylex.props(styles.shortcutRow).className}`}>
+                  <span>Go to file / Command palette</span>
+                  <span className={stylex.props(styles.shortcutKeys).className}><kbd>/</kbd><kbd>?</kbd></span>
+                </div>
               </div>
             </section>
           </section>
