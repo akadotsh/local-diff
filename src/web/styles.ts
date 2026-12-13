@@ -746,6 +746,7 @@ export const styles = stylex.create({
     flex: "1",
     minHeight: "0",
     overflow: "auto",
+    overflowAnchor: "none",
     backgroundColor: "var(--diffs-surface, var(--app-bg))"
   },
   codeScrollContent: {
@@ -795,6 +796,58 @@ export const styles = stylex.create({
     backgroundColor: "var(--surface)",
     textAlign: "left",
     color: "var(--muted)"
+  },
+  autoCollapsedCard: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: "12px",
+    padding: "10px 18px",
+    backgroundColor: "var(--surface)"
+  },
+  autoCollapsedTitle: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: "6px",
+    minWidth: "0",
+    flex: "1"
+  },
+  autoCollapsedPath: {
+    fontSize: "12.5px",
+    fontWeight: "550",
+    color: "var(--text)",
+    overflowWrap: "anywhere"
+  },
+  autoCollapsedBadge: {
+    display: "inline-flex",
+    alignItems: "center",
+    padding: "1px 7px",
+    borderRadius: "999px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "var(--border)",
+    backgroundColor: "var(--surface-inset)",
+    color: "var(--muted)",
+    fontSize: "11px",
+    whiteSpace: "nowrap"
+  },
+  autoCollapsedActions: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "8px",
+    flexShrink: "0"
+  },
+  autoCollapsedButton: {
+    minHeight: "26px",
+    padding: "3px 10px",
+    fontSize: "11.5px",
+    fontWeight: "500",
+    color: "var(--text)",
+    backgroundColor: "var(--control)",
+    borderColor: "var(--outline-border)",
+    whiteSpace: "nowrap"
   },
   status: {
     position: "fixed",

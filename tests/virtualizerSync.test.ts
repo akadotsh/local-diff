@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Virtualizer } from '@pierre/diffs';
-import { flushVirtualizer, scrollArticleToTop } from '../src/web/virtualizerSync.js';
+import { attachSmoothScrollController, estimateDiffPlaceholderHeight, flushVirtualizer, scrollArticleToTop } from '../src/web/virtualizerSync.js';
 
 test('flushes newly visible virtualized diffs and hides offscreen ones synchronously before paint', () => {
   const events: string[] = [];
@@ -67,4 +67,60 @@ test('scrollArticleToTop aligns scroller, flushes virtualizer, and re-aligns aft
 
   scrollArticleToTop(article, fakeVirtualizer as unknown as Virtualizer);
   assert.equal(scrollTop, 5042);
+});
+
+test('fast scroll keeps the scheduler callable, coalesces tracking and restores anchoring', () => {
+  const frames = new Map<number, FrameRequestCallback>();
+  const previous = { requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame };
+  globalThis.requestAnimationFrame = callback => { frames.set(frames.size + 1, callback); return frames.size; };
+  globalThis.cancelAnimationFrame = id => { frames.delete(id); };
+  try {
+    const scroller = Object.assign(new EventTarget(), { scrollTop: 0, onscrollend: null }) as unknown as HTMLElement;
+    const changes: boolean[] = [];
+    const positions: number[] = [];
+    let renders = 0;
+    const virtualizer = {
+      computeRenderRangeAndEmit: () => { renders++; },
+      getScrollAnchor() { return 'anchor'; },
+      get observers(): never { throw new Error('scroll must not scan registered files'); },
+    };
+    const original = virtualizer.getScrollAnchor;
+    const controller = attachSmoothScrollController({
+      scroller, virtualizer: virtualizer as unknown as Virtualizer,
+      onActiveScrollFrame: node => positions.push(node.scrollTop),
+      onScrollingChange: moving => changes.push(moving),
+    });
+    for (let i = 1; i <= 100; i++) {
+      scroller.scrollTop = i * 3000;
+      scroller.dispatchEvent(new Event('scroll'));
+    }
+    const scheduled = virtualizer.computeRenderRangeAndEmit;
+    scheduled();
+    assert.equal(renders, 1);
+    assert.equal(virtualizer.getScrollAnchor(), undefined);
+    assert.equal(frames.size, 1);
+    frames.get(1)!(0);
+    frames.clear();
+    assert.deepEqual(positions, [300000]);
+    scroller.dispatchEvent(new Event('scrollend'));
+    assert.deepEqual(changes, [true, false]);
+    assert.equal(virtualizer.getScrollAnchor(), 'anchor');
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event('scroll'));
+    controller.dispose();
+    assert.equal(frames.size, 0);
+    assert.equal(virtualizer.getScrollAnchor, original);
+    scroller.scrollTop = 500;
+    scroller.dispatchEvent(new Event('scroll'));
+    assert.equal(frames.size, 0);
+  } finally {
+    Object.assign(globalThis, previous);
+  }
+});
+
+test('large additions reserve all rows without inventing context or separators', () => {
+  const metrics = { lineHeight: 20, diffHeaderHeight: 44, spacing: 8 };
+  for (const diffStyle of ['unified', 'split'] as const) {
+    assert.equal(estimateDiffPlaceholderHeight({ ...metrics, diffStyle, added: 500, deleted: 0 }), 10052);
+  }
 });

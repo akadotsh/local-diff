@@ -4,8 +4,11 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { createPortal } from "react-dom";
-import { File, Virtualizer } from "@pierre/diffs/react";
-import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
+import { Virtualizer, useVirtualizer } from "@pierre/diffs/react";
+import type { FileContents, LineAnnotation, SelectedLineRange } from "@pierre/diffs";
+import { fileCacheKey } from "../shared/cacheKey";
+import { VirtualizedFile } from "./VirtualizedDiffs";
+import { attachSmoothScrollController } from "./virtualizerSync";
 import { prepareFileTreeInput, type GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { InlineAgentComposer } from "./InlineAgentComposer";
@@ -31,6 +34,27 @@ const fileOptions = (theme: "dark" | "light", palette: ThemePalette, onPostRende
   unsafeCSS: `:host { --diffs-bg: ${editorBackground(theme, palette)}; } [data-code] { scrollbar-width: none; } [data-code]::-webkit-scrollbar { display: none; }`,
 });
 
+const EXPLORER_VIRTUALIZER_CONFIG = {
+  overscrollSize: 600,
+  intersectionObserverMargin: 1800,
+  resizeDebugging: false,
+};
+
+function ExplorerScrollBridge() {
+  const virtualizer = useVirtualizer?.();
+  const markerRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    const rootFromVirtualizer = virtualizer?.getRoot?.();
+    const scroller = rootFromVirtualizer instanceof HTMLElement
+      ? rootFromVirtualizer
+      : markerRef.current?.closest<HTMLElement>(".code-scroll") ?? null;
+    if (!scroller) return;
+    const controller = attachSmoothScrollController({ scroller, virtualizer });
+    return () => controller.dispose();
+  }, [virtualizer]);
+  return <span ref={markerRef} hidden aria-hidden="true" />;
+}
+
 export type ExplorerHandle = { openFile: (path: string) => void; cycleTab: (direction: number) => void; closeTab: () => void };
 export const Explorer = forwardRef<ExplorerHandle, {
   sidebar: HTMLElement;
@@ -48,7 +72,7 @@ export const Explorer = forwardRef<ExplorerHandle, {
   const [error, setError] = useState("");
   const [tabState, setTabState] = useState<{ open: string[]; active?: string }>({ open: [] });
   const { open: tabs, active: selected } = tabState;
-  const [file, setFile] = useState<{ name: string; contents: string }>();
+  const [file, setFile] = useState<FileContents>();
   const [previewError, setPreviewError] = useState("");
   const [revision, setRevision] = useState(0);
   const [selectedLines, setSelectedLines] = useState<SelectedLineRange | null>(null);
@@ -58,29 +82,48 @@ export const Explorer = forwardRef<ExplorerHandle, {
   const [gutterWidth, setGutterWidth] = useState(0);
   const horizontalScroll = useRef<HTMLDivElement>(null);
   const loadedRepoRevision = useRef(-1);
-  const captureCode = useCallback((node: HTMLElement) => {
-    setCodeElement(node.shadowRoot?.querySelector<HTMLElement>("[data-code]") ?? null);
+  const measureFrame = useRef<number | null>(null);
+  const measureBar = useCallback((el: HTMLElement | null) => {
+    const bar = horizontalScroll.current;
+    if (!el || !bar) return;
+    const gutter = el.querySelector<HTMLElement>("[data-gutter]");
+    setGutterWidth(gutter?.getBoundingClientRect().width ?? 0);
+    const overflow = el.scrollWidth - el.clientWidth;
+    setScrollWidth(overflow > 0 ? overflow + bar.clientWidth : 0);
   }, []);
+  const scheduleMeasure = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    if (measureFrame.current !== null) return;
+    measureFrame.current = requestAnimationFrame(() => {
+      measureFrame.current = null;
+      measureBar(el);
+    });
+  }, [measureBar]);
+  const captureCode = useCallback((node: HTMLElement) => {
+    const nextCode = node.shadowRoot?.querySelector<HTMLElement>("[data-code]") ?? null;
+    setCodeElement(nextCode);
+    scheduleMeasure(nextCode);
+  }, [scheduleMeasure]);
   useEffect(() => {
     const bar = horizontalScroll.current;
     if (!codeElement || !bar) return;
-    const measure = () => {
-      const gutter = codeElement.querySelector<HTMLElement>("[data-gutter]");
-      setGutterWidth(gutter?.getBoundingClientRect().width ?? 0);
-      const overflow = codeElement.scrollWidth - codeElement.clientWidth;
-      setScrollWidth(overflow > 0 ? overflow + bar.clientWidth : 0);
-    };
+    const measure = () => scheduleMeasure(codeElement);
     const sync = () => { bar.scrollLeft = codeElement.scrollLeft; };
     const resize = new ResizeObserver(measure);
     resize.observe(codeElement);
     resize.observe(bar);
-    const mutations = new MutationObserver(measure);
-    mutations.observe(codeElement, { childList: true, subtree: true, characterData: true });
     codeElement.addEventListener("scroll", sync, { passive: true });
-    measure();
+    measureBar(codeElement);
     sync();
-    return () => { resize.disconnect(); mutations.disconnect(); codeElement.removeEventListener("scroll", sync); };
-  }, [codeElement]);
+    return () => {
+      resize.disconnect();
+      codeElement.removeEventListener("scroll", sync);
+      if (measureFrame.current !== null) {
+        cancelAnimationFrame(measureFrame.current);
+        measureFrame.current = null;
+      }
+    };
+  }, [codeElement, measureBar, scheduleMeasure]);
   const activeTabRef = useRef<HTMLButtonElement>(null);
   const openFile = useCallback((path: string) => {
     setTabState(current => {
@@ -125,7 +168,12 @@ export const Explorer = forwardRef<ExplorerHandle, {
   const request = useCallback((url: string, signal: AbortSignal) => fetch(url, { signal, headers: { "x-review-token": token } }).then(async response => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Could not load repository");
-    return data;
+    const etag = response.headers.get("etag")?.replace(/^W\/|^"|"$/g, "");
+    return {
+      name: data.name as string,
+      contents: data.contents as string,
+      cacheKey: fileCacheKey(data.name, data.contents, etag),
+    };
   }), [token]);
   const { model } = useFileTree({ paths: [], icons: { set: "standard", colored: false }, initialExpansion: "closed", renaming: false, dragAndDrop: false,
     onSelectionChange: paths => { const path = paths[paths.length - 1]; if (path && model.getItem(path)?.isDirectory() === false) openFile(path); },
@@ -170,7 +218,7 @@ export const Explorer = forwardRef<ExplorerHandle, {
     const controller = new AbortController();
     setPreviewError("");
     void request("/api/file?path=" + encodeURIComponent(selected), controller.signal)
-      .then(next => { if (!controller.signal.aborted) setFile(current => current?.name === next.name && current?.contents === next.contents ? current : next); })
+      .then(next => { if (!controller.signal.aborted) setFile(current => current?.name === next.name && current?.cacheKey === next.cacheKey ? current : next); })
       .catch(err => { if (!controller.signal.aborted) { setFile(undefined); setPreviewError(err.message); } });
     return () => controller.abort();
   }, [selected, revision, request]);
@@ -262,13 +310,14 @@ export const Explorer = forwardRef<ExplorerHandle, {
           </div>;
         })}
       </nav>}
-      <Virtualizer className={`code-scroll ${stylex.props(styles.codeScroll).className}`} contentClassName={stylex.props(styles.codeScrollContent).className}>
+      <Virtualizer config={EXPLORER_VIRTUALIZER_CONFIG} className={`code-scroll ${stylex.props(styles.codeScroll).className}`} contentClassName={stylex.props(styles.codeScrollContent).className}>
+      <ExplorerScrollBridge />
       {!selected ? <div className={`empty-state ${stylex.props(styles.emptyState).className}`}><h1>Explore your repository</h1><p>Select a file to read its source.</p></div>
         : image ? <img className={`repository-image-preview ${stylex.props(styles.repositoryImagePreview).className}`} src={"/api/file-asset?path=" + encodeURIComponent(selected) + "&token=" + encodeURIComponent(token)} alt={selected} />
         : previewError ? <div className={`empty-state ${stylex.props(styles.emptyState).className}`} role="alert"><h1>Could not preview file</h1><p>{previewError}</p></div>
         : !displayed ? <div className="file-loading" key={selected}><LoadingStatus label={`Loading ${selected}`} /></div>
         : markdown && markdownPreview ? <><div className={`markdown-preview-toolbar ${stylex.props(styles.markdownPreviewToolbar).className}`}><span>{selected}</span><button onClick={() => setMarkdownPreview(false)}>Source</button></div><article className={`markdown-preview ${stylex.props(styles.markdownPreview).className}`} dangerouslySetInnerHTML={{ __html: sanitizedMarkdown }} /></>
-        : <><div className={`source-toolbar ${stylex.props(styles.sourceToolbar).className}`}>{markdown && <button onClick={() => setMarkdownPreview(true)}>Preview</button>}</div><File file={displayed} options={fileViewerOptions} selectedLines={selectedLines} lineAnnotations={annotations} renderAnnotation={renderAnnotation} />{!displayed.contents && <p className="source-empty">This file is empty.</p>}</>}
+        : <><div className={`source-toolbar ${stylex.props(styles.sourceToolbar).className}`}>{markdown && <button onClick={() => setMarkdownPreview(true)}>Preview</button>}</div><VirtualizedFile file={displayed} options={fileViewerOptions} selectedLines={selectedLines} lineAnnotations={annotations} renderAnnotation={renderAnnotation} />{!displayed.contents && <p className="source-empty">This file is empty.</p>}</>}
 
       </Virtualizer>
       <div ref={horizontalScroll} className="source-horizontal-scroll" aria-label="Scroll file horizontally" tabIndex={0}
