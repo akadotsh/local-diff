@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.6
+
+### Review workflow
+
+- Jump between diff hunks with keyboard shortcuts or the command palette. Mark files as viewed, track progress in the Changes sidebar, and jump to the next unviewed file.
+- Queue comments on selected diff lines and copy them together as a review batch.
+- Stage or unstage all changes in a file from its diff header.
+
+### Performance and layout
+
+- Load file summaries first and fetch individual patches as needed, so large diffs can open sooner. Keep scrolling stable as more patches load.
+- Adapt the viewer layout to the space available in the terminal pane.
+
+### Packaging
+
+- Build the Pixel host before npm publish checks and use npm trusted publishing through OIDC.
+
 ## 0.1.3
 
 ### Upgrade requirement
