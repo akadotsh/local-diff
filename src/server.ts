@@ -115,6 +115,7 @@ const EMPTY_GIT_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 function parsePorcelainStatusZ(porcelain: string) {
   const statuses: Record<string, string> = Object.create(null);
+  const renames: Record<string, string> = Object.create(null);
   const untracked: string[] = [];
   const records = porcelain.split('\0');
   for (let i = 0; i < records.length; i++) {
@@ -126,10 +127,11 @@ function parsePorcelainStatusZ(porcelain: string) {
     if (code === '??') {
       untracked.push(path);
     } else if (/[RC]/.test(code)) {
+      if (code.includes('R')) renames[path] = records[i + 1];
       i++;
     }
   }
-  return { statuses, untracked };
+  return { statuses, renames, untracked };
 }
 
 async function addedFileSummary(
@@ -432,16 +434,20 @@ export async function repositoryFiles(root: string) {
     run(['status', '--porcelain=v1', '-z', '--untracked-files=all']),
   ]);
   const statuses: Record<string, string> = Object.create(null);
+  const renames: Record<string, string> = Object.create(null);
   const records = porcelain.split('\0');
   for (let i = 0; i < records.length; i++) {
     const record = records[i];
     if (!record) continue;
     const code = record.slice(0, 2);
     statuses[record.slice(3)] = code;
-    if (/[RC]/.test(code)) i++;
+    if (/[RC]/.test(code)) {
+      if (code.includes('R')) renames[record.slice(3)] = records[i + 1];
+      i++;
+    }
   }
   // Git has no empty directories; deleted tracked paths remain visible with their status.
-  return { paths: [...new Set(listing.split('\0').filter(path => path && !path.split('/').includes('.git')))], statuses };
+  return { paths: [...new Set(listing.split('\0').filter(path => path && !path.split('/').includes('.git')))], statuses, renames };
 }
 
 function isSafeRepoPath(path: string) {
@@ -821,10 +827,36 @@ export function createApp(
         const ignoreWhitespace = url.searchParams.get('ignoreWhitespace') === '1';
         return Response.json({
           ...await getSnapshot(canonicalRoot, url.searchParams.get('mode') || 'all', { ignoreWhitespace }),
+          statuses: (await repositoryFiles(canonicalRoot)).statuses,
           session: process.env.REX_SESSION || null,
         });
       }
       catch (error) { return Response.json({ error: String(error) }, { status: 400 }); }
+    }
+    if (url.pathname === '/api/stage') {
+      if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
+      try {
+        const { path, action } = await req.json();
+        if (typeof path !== 'string' || !isSafeRepoPath(path) || !['stage', 'unstage'].includes(action)) {
+          return Response.json({ error: 'Invalid file or action' }, { status: 400 });
+        }
+        const { statuses, renames } = await repositoryFiles(canonicalRoot);
+        const status = statuses[path];
+        if (!status) return Response.json({ error: 'File has no changes' }, { status: 409 });
+        if (status.includes('U') || ['AA', 'DD'].includes(status)) {
+          return Response.json({ error: 'Resolve merge conflicts before staging this file' }, { status: 409 });
+        }
+        const paths = [path];
+        if (renames[path] && (action === 'unstage' || status[1] === 'R')) paths.push(renames[path]);
+        await gitAsync(canonicalRoot, ['--literal-pathspecs', ...(action === 'stage' ? ['add', '-A'] : ['reset', '-q']), '--', ...paths]);
+        listing = undefined;
+        for (const client of clients) {
+          try { client.enqueue(new TextEncoder().encode('data: update\n\n')); }
+          catch { clients.delete(client); }
+        }
+        return Response.json({ ok: true });
+      } catch (error) { return Response.json({ error: String(error) }, { status: 400 }); }
     }
     if (url.pathname === '/api/diff-files' && req.method === 'GET') {
       if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
@@ -1012,11 +1044,17 @@ export async function startServer(
     }
   };
   let watcher: ActiveWatcher = startWatcher();
+  // Linked worktrees keep the index outside the working-tree watcher.
+  const indexPath = resolve(canonicalRoot, git(canonicalRoot, ['rev-parse', '--git-path', 'index']).trim());
+  const indexWatcher = indexPath.startsWith(canonicalRoot + sep) ? undefined
+    : watch(indexPath, { ignoreInitial: true }).on('all', refresh).on('error', error => {
+      console.error('[local-diff] Index watcher error:', error);
+    });
   const address = server.address() as AddressInfo;
   const infoPath = resolve(tmpdir(), `local-diff-${process.pid}.json`);
   try { await writeFile(infoPath, JSON.stringify({ root: canonicalRoot, port: address.port })); }
-  catch (error) { clearTimeout(idleTimer); await watcher.close(); server.close(); throw error; }
-  const cleanup = () => { clearTimeout(refreshTimer); clearTimeout(idleTimer); void watcher.close(); void unlink(infoPath).catch(() => {}); };
+  catch (error) { clearTimeout(idleTimer); await watcher.close(); await indexWatcher?.close(); server.close(); throw error; }
+  const cleanup = () => { clearTimeout(refreshTimer); clearTimeout(idleTimer); void watcher.close(); void indexWatcher?.close(); void unlink(infoPath).catch(() => {}); };
   server.once('close', cleanup);
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);

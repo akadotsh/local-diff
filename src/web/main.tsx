@@ -114,6 +114,8 @@ const FileDiffArticle = memo(function FileDiffArticle({
   patchBytes,
   mode,
   ignoreWhitespace,
+  gitStatus,
+  onStage,
   isViewed,
   isExpanded,
   effectiveTheme,
@@ -145,6 +147,8 @@ const FileDiffArticle = memo(function FileDiffArticle({
   patchBytes?: number;
   mode: string;
   ignoreWhitespace: boolean;
+  gitStatus: string;
+  onStage: (name: string, action: "stage" | "unstage") => Promise<void>;
   isViewed: boolean;
   isExpanded: boolean;
   effectiveTheme: ThemeMode;
@@ -253,6 +257,10 @@ const FileDiffArticle = memo(function FileDiffArticle({
     </button>
   ), [fileName, onCopy]);
 
+  const renderHeaderMetadata = useCallback(() => (
+    <FileStageActions name={fileName} mode={mode} gitStatus={gitStatus} onStage={onStage} />
+  ), [fileName, mode, gitStatus, onStage]);
+
   const patchCacheKey = useMemo(
     () => patch ? diffCacheKey({
       name: fileName,
@@ -314,12 +322,15 @@ const FileDiffArticle = memo(function FileDiffArticle({
   return (
     <article ref={articleRef} id={"f-" + encodeURIComponent(fileName)} data-file={fileName}>
       {isViewed ? (
-        <button
-          className={`collapsed-diff ${stylex.props(styles.collapsedDiff).className}`}
-          onClick={() => onUnview(fileName)}
-        >
-          ✓ Viewed · Show diff
-        </button>
+        <div className="viewed-file-header">
+          <button
+            className={`collapsed-diff ${stylex.props(styles.collapsedDiff).className}`}
+            onClick={() => onUnview(fileName)}
+          >
+            ✓ Viewed · Show diff
+          </button>
+          <FileStageActions name={fileName} mode={mode} gitStatus={gitStatus} onStage={onStage} />
+        </div>
       ) : shouldAutoCollapse && autoCollapse ? (
         <div className={`auto-collapsed-diff ${stylex.props(styles.autoCollapsedCard).className}`} data-collapse-reason={autoCollapse.kind}>
           <div className={stylex.props(styles.autoCollapsedTitle).className}>
@@ -343,6 +354,7 @@ const FileDiffArticle = memo(function FileDiffArticle({
             >
               Load diff
             </button>
+            <FileStageActions name={fileName} mode={mode} gitStatus={gitStatus} onStage={onStage} />
           </div>
         </div>
       ) : patch === undefined ? (
@@ -361,6 +373,9 @@ const FileDiffArticle = memo(function FileDiffArticle({
                   Binary
                 </span>
               )}
+            </div>
+            <div className={stylex.props(styles.autoCollapsedActions).className}>
+              <FileStageActions name={fileName} mode={mode} gitStatus={gitStatus} onStage={onStage} />
             </div>
           </div>
           {patchError ? (
@@ -383,6 +398,9 @@ const FileDiffArticle = memo(function FileDiffArticle({
               {binary ? "Binary file" : "No text changes"}
             </span>
           </div>
+          <div className={stylex.props(styles.autoCollapsedActions).className}>
+            <FileStageActions name={fileName} mode={mode} gitStatus={gitStatus} onStage={onStage} />
+          </div>
         </div>
       ) : (
         <VirtualizedFileDiff
@@ -392,6 +410,7 @@ const FileDiffArticle = memo(function FileDiffArticle({
           lineAnnotations={annotations}
           renderAnnotation={renderAnnotation}
           renderHeaderFilenameSuffix={renderHeaderFilenameSuffix}
+          renderHeaderMetadata={renderHeaderMetadata}
           style={diffStyle}
           options={options}
           metrics={diffMetrics}
@@ -428,6 +447,53 @@ function VirtualizerBridge({
     return () => controller.dispose();
   }, [virtualizer, onActiveScrollFrame, onScrollingChange]);
   return <span ref={markerRef} hidden aria-hidden="true" />;
+}
+
+function FileStageActions({ name, mode, gitStatus, onStage }: {
+  name: string;
+  mode: string;
+  gitStatus: string;
+  onStage: (name: string, action: "stage" | "unstage") => Promise<void>;
+}) {
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  async function stage(action: "stage" | "unstage") {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    try { await onStage(name, action); }
+    finally { pendingRef.current = false; setPending(false); }
+  }
+  return (
+    <span className="file-stage-actions" onClick={event => event.stopPropagation()}>
+      {(["unstage", "stage"] as const).map(action => {
+        const code = gitStatus;
+        const conflicted = code.includes("U") || ["AA", "DD"].includes(code);
+        const available = action === "stage"
+          ? mode !== "staged" && code[1] !== " "
+          : mode !== "working" && code[0] !== " " && code[0] !== "?";
+        if (!available || conflicted) return null;
+        const label = `${action === "stage" ? "Stage" : "Unstage"} all changes in ${name}`;
+        return (
+          <button
+            key={action}
+            type="button"
+            className={`stage-action ${stylex.props(styles.viewedToggle).className}`}
+            data-action={action}
+            aria-label={label}
+            title={label}
+            disabled={pending}
+            aria-busy={pending}
+            onClick={() => void stage(action)}
+          >
+            <svg viewBox="0 0 18 18" aria-hidden="true">
+              <path d={action === "stage" ? "M4 9h10M9 4v10" : "M4 9h10"} />
+            </svg>
+          </button>
+        );
+      })}
+    </span>
+  );
 }
 
 const FileChangeRow = memo(function FileChangeRow({
@@ -496,6 +562,7 @@ function App() {
   const [selection, setSelection] = useState<Selection>();
   const [repoRevision, setRepoRevision] = useState(0);
   const [status, setStatus] = useState("");
+  const stagingQueue = useRef(Promise.resolve());
   const [copyFallback, setCopyFallback] = useState("");
   const [mobileView, setMobileView] = useState<"diff" | "files">("diff");
   // The old density key also stored automatic defaults, so it cannot identify a manual choice.
@@ -695,6 +762,28 @@ function App() {
   }, [mode, ignoreWhitespace]);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const changeStage = useCallback((path: string, action: "stage" | "unstage") => {
+    const request = stagingQueue.current.then(async () => {
+      setStatus(`${action === "stage" ? "Staging" : "Unstaging"} ${path}…`);
+      try {
+        const response = await fetch("/api/stage", {
+          method: "POST",
+          headers: { ...authHeaders, "content-type": "application/json" },
+          body: JSON.stringify({ path, action }),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Could not update staging.");
+        setStatus(`${action === "stage" ? "Staged" : "Unstaged"} ${path}.`);
+        setSelection(undefined);
+        await loadRef.current();
+        setRepoRevision(value => value + 1);
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : "Could not update staging.");
+      }
+    });
+    stagingQueue.current = request;
+    return request;
+  }, []);
   useEffect(() => {
     void load();
     return () => loadController.current?.abort();
@@ -1297,6 +1386,8 @@ function App() {
                   patchBytes={summary.patchBytes}
                   mode={mode}
                   ignoreWhitespace={ignoreWhitespace}
+                  gitStatus={data?.statuses?.[summary.name] || "  "}
+                  onStage={changeStage}
                   isViewed={viewed.has(summary.name)}
                   isExpanded={expandedFiles.has(summary.name)}
                   effectiveTheme={effectiveTheme}

@@ -49,10 +49,11 @@ local-diff
 
 - Choose **All changes**, **Working tree**, or **Staged** to review a diff.
 - Switch between **Changes** and **Explorer** to review changes or browse repository files.
+- Use **+** in a file's diff header to stage it, or **−** to unstage it. These actions apply to the whole file; files with staged and unstaged edits show both controls in **All changes**.
 - Use **Go to file** to find a file and **Commands** to change views and settings.
 - Select lines, add a question, and click **Copy for agent** to paste the context into your coding agent.
 
-Browsing is read-only. Settings control appearance and display density; Automatic density uses compact spacing in smaller panes.
+Staging changes the Git index and preserves working files. Settings control appearance and display density; Automatic density uses compact spacing in smaller panes.
 
 To print the viewer URL without opening a window:
 

@@ -402,6 +402,18 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .viewed-toggle path { opacity: 0; }
 .viewed-toggle[aria-pressed="true"] { color: #98c9aa; }
 .viewed-toggle[aria-pressed="true"] path { opacity: 1; }
+.stage-action svg { width: 15px; height: 15px; }
+.viewed-file-header { display: flex; align-items: center; background: var(--surface); padding-right: 10px; }
+.file-stage-actions { display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--border); }
+.file-stage-actions:empty { display: none; }
+.stage-action[aria-busy="true"] { opacity: .4; }
+@media (hover: hover) and (pointer: fine) {
+  .stage-action[data-action="stage"]:hover:not(:disabled) { color: #98c9aa; }
+  .stage-action[data-action="unstage"]:hover:not(:disabled) { color: var(--text); }
+}
+@media (pointer: coarse) {
+  .stage-action { min-width: 36px; min-height: 36px; }
+}
 .change-totals span:first-child { color: #3dd68c; }
 .change-totals span:last-child { color: #ff6b7a; }
 aside > p { color: var(--muted); font-size: 12px; padding: 0 8px; }

@@ -130,6 +130,70 @@ describe('Git integration', () => {
 
 describe('HTTP API', () => {
   const authHeaders = { 'x-review-token': 'test-token' };
+  const stagingRequest = (path: string, action = 'stage') => new Request('http://localhost/api/stage', {
+    method: 'POST', headers: authHeaders, body: JSON.stringify({ path, action }),
+  });
+  test('stages and unstages only the selected file, preserving working content and refreshing status', async () => {
+    const app = createApp(root, 'test-token');
+    await writeFile(join(root, 'mod.txt'), 'staged version\n');
+    await writeFile(join(root, 'other.txt'), 'leave alone\n');
+    await app(new Request('http://localhost/api/files', { headers: authHeaders }));
+    assert.equal((await app(stagingRequest('mod.txt'))).status, 200);
+    assert.equal(git('show', ':mod.txt'), 'staged version\n');
+    assert.equal(git('diff', '--cached', '--name-only'), 'mod.txt\n');
+    await writeFile(join(root, 'mod.txt'), 'working version\n');
+    const snapshot = await (await app(new Request('http://localhost/api/diff', { headers: authHeaders }))).json() as { statuses: Record<string, string> };
+    assert.equal(snapshot.statuses['mod.txt'], 'MM');
+    assert.equal((await app(stagingRequest('mod.txt', 'unstage'))).status, 200);
+    assert.equal(git('diff', '--cached'), '');
+    assert.match((await getSnapshot(root, 'working')).patch, /working version/);
+    const listing = await (await app(new Request('http://localhost/api/files', { headers: authHeaders }))).json() as { statuses: Record<string, string> };
+    assert.equal(listing.statuses['mod.txt'], ' M');
+  });
+  test('handles deletions, staged renames with further edits, and literal pathspec characters', async () => {
+    const app = createApp(root, 'test-token');
+    await rm(join(root, 'removed.txt'));
+    assert.equal((await app(stagingRequest('removed.txt'))).status, 200);
+    assert.match(git('diff', '--cached', '--name-status'), /D\s+removed.txt/);
+    assert.equal((await app(stagingRequest('removed.txt', 'unstage'))).status, 200);
+    git('mv', 'del.txt', 'renamed.txt');
+    await writeFile(join(root, 'renamed.txt'), 'delete me\nextra\n');
+    assert.equal((await app(stagingRequest('renamed.txt'))).status, 200);
+    assert.equal((await app(stagingRequest('renamed.txt', 'unstage'))).status, 200);
+    assert.equal(git('diff', '--cached'), '');
+    await writeFile(join(root, '[file]*.txt'), 'literal\n');
+    await writeFile(join(root, 'file-other.txt'), 'untouched\n');
+    assert.equal((await app(stagingRequest('[file]*.txt'))).status, 200);
+    assert.equal(git('diff', '--cached', '--name-only'), '[file]*.txt\n');
+  });
+  test('supports staging and unstaging before the first commit', async () => {
+    const empty = await realpath(await mkdtemp(join(tmpdir(), 'local-diff-stage-')));
+    try {
+      runGit(empty, 'init', '-q');
+      await writeFile(join(empty, 'new.txt'), 'new file\n');
+      const app = createApp(empty, 'test-token');
+      assert.equal((await app(stagingRequest('new.txt'))).status, 200);
+      const response = await app(stagingRequest('new.txt', 'unstage'));
+      assert.equal(response.status, 200, await response.text());
+      assert.equal(runGit(empty, 'ls-files'), '');
+      assert.match((await getSnapshot(empty)).patch, /new file/);
+    } finally { await rm(empty, { recursive: true, force: true }); }
+  });
+  test('rejects unauthorized, malformed, unsafe, unchanged and conflicted staging requests', async () => {
+    const app = createApp(root, 'test-token');
+    assert.equal((await app(new Request('http://localhost/api/stage', { method: 'POST' }))).status, 403);
+    assert.equal((await app(new Request('http://localhost/api/stage', { headers: authHeaders }))).status, 405);
+    assert.equal((await app(new Request('http://localhost/api/stage', { method: 'POST', headers: authHeaders, body: '{' }))).status, 400);
+    for (const path of ['../outside', '/tmp/outside', '.git/config', 'folder/../mod.txt', ':/*']) {
+      assert.equal((await app(stagingRequest(path))).status, path === ':/*' ? 409 : 400);
+    }
+    assert.equal((await app(stagingRequest('mod.txt', 'discard'))).status, 400);
+    assert.equal((await app(stagingRequest('mod.txt'))).status, 409);
+    const blob = git('rev-parse', 'HEAD:mod.txt').trim();
+    const result = spawnSync('git', ['update-index', '--index-info'], { cwd: root, input: `0 ${'0'.repeat(40)}\tmod.txt\n100644 ${blob} 1\tmod.txt\n100644 ${blob} 2\tmod.txt\n100644 ${blob} 3\tmod.txt\n`, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal((await app(stagingRequest('mod.txt'))).status, 409);
+  });
   test('reports the Rex session associated with a viewer server and enforces loopback host and token checks', async () => {
     const previous = process.env.REX_SESSION;
     process.env.REX_SESSION = 'session:viewer';
