@@ -76,3 +76,19 @@ export function reviewMessage(repo:string, context:ReturnType<typeof selectionCo
   const filename=context.filename.startsWith(repo+'/')?context.filename.slice(repo.length+1):context.filename;
   return `Please review this selected code context.\nRepository: ${repo}\nFile: ${filename}\nLines: ${context.start}${context.end===context.start?'':`–${context.end}`} (${context.side} side)\n\n\`\`\`\n${context.code}\n\`\`\`${question.trim()?`\n\nQuestion: ${question.trim()}`:''}`;
 }
+
+export function reviewBatchMarkdown(repository: string, notes: readonly {
+  id: string;
+  context: ReturnType<typeof selectionContext>;
+  body: string;
+  queued: boolean;
+}[]) {
+  const comments = notes.filter(note => note.queued && note.body.trim()).map(note => ({
+    id: note.id,
+    ...note.context,
+    comment: note.body.trim(),
+  }));
+  // Escape backticks so a code excerpt or comment cannot close the Markdown fence.
+  const json = JSON.stringify({ repository, comments }, null, 2).replaceAll(String.fromCharCode(96), '\\u0060');
+  return '# Review comments\n\n```json\n' + json + '\n```\n';
+}

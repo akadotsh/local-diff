@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { patchFileName, patchLineTotals, reviewMessage, selectionContext } from '../src/shared/review.js';
+import { patchFileName, patchLineTotals, reviewBatchMarkdown, reviewMessage, selectionContext } from '../src/shared/review.js';
 
 test('decodes Git filename escapes and UTF-8 octal bytes without changing literal backslashes', () => {
   for (const [quoted, expected] of [
@@ -52,4 +52,19 @@ test('counts added and deleted lines across hunks without double-counting header
     '\\ No newline at end of file',
   ].join('\n');
   assert.deepEqual(patchLineTotals(patch), { added: 3, deleted: 1 });
+});
+
+test('exports a structured batch across files while omitting drafts and preserving captured context', () => {
+  const context = { filename: 'first.ts', side: 'old' as const, start: 12, end: 14, code: '```' };
+  const markdown = reviewBatchMarkdown('/repo', [
+    { id: 'first-id', context, body: 'Check this', queued: true },
+    { id: 'second-id', context: { ...context, filename: 'second.ts' }, body: 'Also this', queued: true },
+    { id: 'draft-id', context, body: 'Still writing', queued: false },
+  ]);
+  assert.equal(markdown.split('```').length, 3);
+  const batch = JSON.parse(markdown.split('```')[1].slice(4));
+  assert.equal(batch.repository, '/repo');
+  assert.deepEqual(batch.comments.map((note: { id: string }) => note.id), ['first-id', 'second-id']);
+  assert.deepEqual(batch.comments[0], { id: 'first-id', ...context, comment: 'Check this' });
+  assert.equal(batch.comments[1].filename, 'second.ts');
 });

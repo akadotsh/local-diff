@@ -35,6 +35,7 @@ import { SharedWorkerPoolProvider } from "./workerPool";
 import {
   patchLineTotals,
   reviewMessage,
+  reviewBatchMarkdown,
   selectionContext,
   type DiffSelection,
 } from "../shared/review";
@@ -94,10 +95,12 @@ const SCOPE_OPTIONS = [
 ] as const;
 const NO_ANNOTATIONS: DiffLineAnnotation[] = [];
 type Selection = {
+  id: string;
   patch: string;
   range: DiffSelection;
   context: ReturnType<typeof selectionContext>;
 };
+type ReviewNote = { id: string; context: Selection["context"]; body: string; queued: boolean };
 type ThemePreference = "system" | "light" | "dark";
 type ThemeMode = Exclude<ThemePreference, "system">;
 
@@ -126,6 +129,7 @@ const FileDiffArticle = memo(function FileDiffArticle({
   diffStyle,
   selectedRange,
   selectedContext,
+  draft,
   repoRoot,
   onUnview,
   onExpand,
@@ -158,6 +162,7 @@ const FileDiffArticle = memo(function FileDiffArticle({
   diffMetrics: typeof DEFAULT_VIRTUAL_FILE_METRICS;
   diffStyle: React.CSSProperties;
   selectedRange: DiffSelection | null;
+  draft?: React.ComponentProps<typeof InlineAgentComposer>["draft"];
   selectedContext?: ReturnType<typeof selectionContext>;
   repoRoot: string;
   onUnview: (name: string) => void;
@@ -235,9 +240,10 @@ const FileDiffArticle = memo(function FileDiffArticle({
         buildMessage={question => reviewMessage(repoRoot, selectedContext, question)}
         onStatus={onStatus}
         onClose={onClearSelection}
+        draft={draft}
       />
     ) : null
-  ), [selectedContext, repoRoot, onStatus, onClearSelection]);
+  ), [selectedContext, repoRoot, onStatus, onClearSelection, draft]);
 
   const renderHeaderFilenameSuffix = useCallback(() => (
     <button
@@ -560,6 +566,20 @@ function App() {
   const [expandedFiles, setExpandedFiles] = useState<Set<string>>(() => new Set());
   const [comments, setComments] = useState<any[]>([]);
   const [selection, setSelection] = useState<Selection>();
+  const [notes, setNotes] = useState<Record<string, ReviewNote>>({});
+  const updateNote = useCallback((note: ReviewNote) => {
+    setNotes(current => ({ ...current, [note.id]: note }));
+  }, []);
+  const selectedNote = selection && notes[selection.id];
+  const draft = useMemo(() => selection ? {
+    body: selectedNote?.body ?? "",
+    edit: (body: string) => updateNote({ id: selection.id, context: selection.context, body, queued: false }),
+    queue: () => {
+      if (!selectedNote?.body.trim()) return;
+      updateNote({ ...selectedNote, queued: true });
+      setSelection(undefined);
+    },
+  } : undefined, [selection, selectedNote, updateNote]);
   const [repoRevision, setRepoRevision] = useState(0);
   const [status, setStatus] = useState("");
   const stagingQueue = useRef(Promise.resolve());
@@ -1142,7 +1162,7 @@ function App() {
       setSelection(undefined);
       return;
     }
-    setSelection({ patch, range, context: selectionContext(patch, range) });
+    setSelection({ id: crypto.randomUUID(), patch, range, context: selectionContext(patch, range) });
   }, []);
   const clearSelection = useCallback(() => setSelection(undefined), []);
   const unviewFile = useCallback((name: string) => {
@@ -1356,7 +1376,26 @@ function App() {
           />
           {loadError && <div className="diff-load-error" role="alert"><span>{loadError}</span><button type="button" onClick={() => void load()}>Retry</button></div>}
           <details className={`review-notes ${stylex.props(styles.reviewNotes).className}`}>
-            <summary>Review notes ({comments.length})</summary>
+            <summary>Review notes ({comments.length + Object.values(notes).filter(note => note.body.trim()).length})</summary>
+            {Object.values(notes).some(note => note.queued && note.body.trim()) && <button type="button" onClick={() => void copy(
+              reviewBatchMarkdown(data?.root || "", Object.values(notes)),
+            )}>Copy review batch</button>}
+            {Object.values(notes).map(note => (
+              <div key={note.id} className="review-batch-note">
+                <label>
+                  {note.context.filename} · {note.context.side} lines {note.context.start}–{note.context.end}
+                  <textarea value={note.body} onChange={event => updateNote({ ...note, body: event.target.value })} />
+                </label>
+                {!note.queued && <button type="button" disabled={!note.body.trim()} onClick={() => {
+                  updateNote({ ...note, queued: true });
+                  if (note.id === selection?.id) setSelection(undefined);
+                }}>Queue comment</button>}
+                <button type="button" onClick={() => {
+                  setNotes(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== note.id)));
+                  if (note.id === selection?.id) setSelection(undefined);
+                }}>Remove</button>
+              </div>
+            ))}
             {comments.map((c) => (
               <p key={c.id}>
                 {c.file} {c.range}: {c.body}
@@ -1397,6 +1436,7 @@ function App() {
                   diffMetrics={diffMetrics}
                   diffStyle={diffStyle}
                   selectedRange={resolvedPatch && selection?.patch === resolvedPatch ? selection.range : null}
+                  draft={resolvedPatch && selection?.patch === resolvedPatch ? draft : undefined}
                   selectedContext={resolvedPatch && selection?.patch === resolvedPatch ? selection.context : undefined}
                   repoRoot={data?.root || ""}
                   onUnview={unviewFile}

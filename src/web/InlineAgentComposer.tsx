@@ -25,6 +25,7 @@ export function InlineAgentComposer({
   buildMessage,
   onStatus,
   onClose,
+  draft,
 }: {
   token: string;
   repoRoot?: string;
@@ -34,9 +35,11 @@ export function InlineAgentComposer({
   buildMessage: (question: string) => string;
   onStatus?: (status: string) => void;
   onClose: () => void;
+  draft?: { body: string; edit: (body: string) => void; queue: () => void };
 }) {
   const storageKey = repoRoot ? `rex-review-agent:${repoRoot}` : "rex-review-agent";
-  const [question, setQuestion] = useState("");
+  const [localQuestion, setQuestion] = useState("");
+  const question = draft?.body ?? localQuestion;
   const [targets, setTargets] = useState<AgentTarget[]>([]);
   const [target, setTarget] = useState(() => localStorage.getItem(storageKey) || "");
   const [sending, setSending] = useState(false);
@@ -220,9 +223,10 @@ export function InlineAgentComposer({
       <textarea
         ref={textareaRef}
         aria-label="Question for agent"
-        value={question}
+        value={draft?.body ?? question}
         onChange={event => {
-          setQuestion(event.target.value);
+          if (draft) draft.edit(event.target.value);
+          else setQuestion(event.target.value);
           resizeTextarea(event.currentTarget);
         }}
         onKeyDown={event => {
@@ -267,6 +271,7 @@ export function InlineAgentComposer({
           </span>
         )}
         <div className={stylex.props(styles.composerButtonGroup).className}>
+          {draft && <button type="button" disabled={!draft.body.trim()} onClick={draft.queue}>Queue comment</button>}
           {targets.length > 0 ? (
             <>
               <button
