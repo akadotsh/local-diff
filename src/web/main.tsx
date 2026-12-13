@@ -30,7 +30,7 @@ import {
   normalizeDiffPayload,
   type PatchFetchPriority,
 } from "./progressiveDiff";
-import { VirtualizedFileDiff } from "./VirtualizedDiffs";
+import { diffHunkOffsets, VirtualizedFileDiff } from "./VirtualizedDiffs";
 import { SharedWorkerPoolProvider } from "./workerPool";
 import {
   patchLineTotals,
@@ -50,7 +50,6 @@ import {
   compactViewportQuery,
   resolveDensity,
   resolveDiffStyle,
-  wideDiffViewportQuery,
   type DiffStylePreference,
 } from "./density";
 import {
@@ -525,7 +524,8 @@ const FileChangeRow = memo(function FileChangeRow({
         aria-label={
           isViewed ? "Mark as unviewed" : "Mark as viewed"
         }
-        aria-pressed={isViewed}
+        role="checkbox"
+        aria-checked={isViewed}
         onClick={() => onToggleViewed(name)}
       >
         <svg viewBox="0 0 18 18" aria-hidden="true">
@@ -581,7 +581,16 @@ function App() {
     },
   } : undefined, [selection, selectedNote, updateNote]);
   const [repoRevision, setRepoRevision] = useState(0);
-  const [status, setStatus] = useState("");
+  const [status, setStatusText] = useState("");
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const setStatus = useCallback((message: string) => {
+    clearTimeout(statusTimer.current);
+    setStatusText(message);
+    if (message === "Copied to clipboard.") {
+      statusTimer.current = setTimeout(() => setStatusText(""), 1800);
+    }
+  }, []);
+  useEffect(() => () => clearTimeout(statusTimer.current), []);
   const stagingQueue = useRef(Promise.resolve());
   const [copyFallback, setCopyFallback] = useState("");
   const [mobileView, setMobileView] = useState<"diff" | "files">("diff");
@@ -593,11 +602,12 @@ function App() {
     const saved = localStorage.getItem("local-diff-style-preference");
     return saved === "unified" || saved === "split" || saved === "auto" ? saved : "auto";
   });
-  const [wideDiffViewport, setWideDiffViewport] = useState(() => matchMedia(wideDiffViewportQuery).matches);
+  const [wideDiffViewport, setWideDiffViewport] = useState(() => typeof window === "undefined" || window.innerWidth >= 900);
   const resolvedDiffStyle = resolveDiffStyle(diffStylePreference, wideDiffViewport);
   const [wrapLines, setWrapLines] = useState(() => localStorage.getItem("local-diff-wrap") !== "false");
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(() => localStorage.getItem("local-diff-ignore-whitespace") === "true");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOverride, setSidebarOpen] = useState<boolean>();
+  const sidebarOpen = sidebarOverride ?? wideDiffViewport;
   const [sidebarSide, setSidebarSide] = useState<"left" | "right">(
     () => localStorage.getItem("rex-review-sidebar-side") === "right" ? "right" : "left",
   );
@@ -658,11 +668,13 @@ function App() {
     return () => query.removeEventListener("change", update);
   }, []);
   useEffect(() => {
-    const query = matchMedia(wideDiffViewportQuery);
-    const update = () => setWideDiffViewport(query.matches);
+    const pane = layoutRef.current;
+    if (!pane || typeof ResizeObserver === "undefined") return;
+    const update = () => setWideDiffViewport(getComputedStyle(pane).getPropertyValue("--wide-review-pane").trim() !== "0");
+    const observer = new ResizeObserver(update);
+    observer.observe(pane);
     update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
+    return () => observer.disconnect();
   }, []);
   useEffect(() => {
     localStorage.setItem("rex-review-sidebar-side", sidebarSide);
@@ -1056,11 +1068,27 @@ function App() {
       }
     }
   }, [visibleFiles, activeFile, viewed]);
+  const jumpToHunk = useCallback((direction: 1 | -1) => {
+    const scroller = layoutRef.current?.querySelector<HTMLElement>(".diff-content .code-scroll");
+    if (!scroller) return;
+    const top = scroller.getBoundingClientRect().top;
+    let target = direction * Infinity;
+    for (const article of scroller.querySelectorAll("article[data-file]")) {
+      const container = article.querySelector("diffs-container");
+      const offsets = container && diffHunkOffsets.get(container)?.();
+      const origin = (offsets?.length && container ? container : article).getBoundingClientRect().top - top;
+      for (const offset of offsets?.length ? offsets : [0]) {
+        const distance = origin + offset;
+        if (distance * direction > 4 && distance * direction < target * direction) target = distance;
+      }
+    }
+    if (Number.isFinite(target)) scroller.scrollTop += target;
+  }, []);
   const commands: QuickCommand[] = [
     { label: "Go to File", shortcut: `${fileShortcutLabel} / /`, run: () => setPicker("files") },
     { label: "View: Show Changes", run: () => { setSidebarMode("changes"); setMobileView("diff"); } },
     { label: "View: Show Explorer", run: () => { showExplorer(); setSidebarOpen(true); setMobileView("files"); } },
-    { label: "View: Toggle Sidebar", shortcut: "[", run: () => setSidebarOpen(value => !value) },
+    { label: "View: Toggle Sidebar", run: () => setSidebarOpen(!sidebarOpen) },
     { label: "Settings: Open", run: () => { setSettingsTab("appearance"); setSidebarSettingsOpen(true); } },
     { label: "Settings: Diff Preferences", run: () => { setSettingsTab("diff"); setSidebarSettingsOpen(true); } },
     { label: "Theme: Choose Palette", shortcut: "Shift+T", run: () => setPicker("palettes") },
@@ -1080,8 +1108,10 @@ function App() {
     { label: "Changes: Working Tree", run: () => setMode("working") },
     { label: "Changes: Staged", run: () => setMode("staged") },
     ...(sidebarMode === "changes" && visibleFiles.length > 0 ? [
-      { label: "Review: Next Changed File", shortcut: "j", run: () => jumpToFileOffset(1) },
-      { label: "Review: Previous Changed File", shortcut: "k", run: () => jumpToFileOffset(-1) },
+      { label: "Review: Next Hunk", shortcut: "j", run: () => jumpToHunk(1) },
+      { label: "Review: Previous Hunk", shortcut: "k", run: () => jumpToHunk(-1) },
+      { label: "Review: Next Changed File", shortcut: "]", run: () => jumpToFileOffset(1) },
+      { label: "Review: Previous Changed File", shortcut: "[", run: () => jumpToFileOffset(-1) },
       { label: "Review: Toggle File Viewed", shortcut: "v", run: () => toggleActiveFileViewed() },
     ] : []),
     ...(sidebarMode === "explorer" ? [
@@ -1121,22 +1151,25 @@ function App() {
         if (event.shiftKey && key === "t") {
           event.preventDefault();
           setPicker("palettes");
-        } else if (event.key === "/" || event.key === "t") {
+        } else if (event.key === "t" || (event.key === "/" && sidebarMode !== "changes")) {
           event.preventDefault();
           setPicker("files");
         } else if (event.key === "?" || event.key === ">") {
           event.preventDefault();
           setPicker("commands");
-        } else if (event.key === "[") {
+        } else if (event.key === "s" && sidebarMode === "changes") {
           event.preventDefault();
-          setSidebarOpen(value => !value);
+          setDiffStylePreference(resolvedDiffStyle === "split" ? "unified" : "split");
         } else if (sidebarMode === "changes" && visibleFiles.length > 0 && !event.shiftKey) {
-          if (event.key === "j") {
+          if (["[", "]", "/"].includes(event.key)) {
             event.preventDefault();
-            jumpToFileOffset(1);
+            jumpToFileOffset(event.key === "[" ? -1 : 1);
+          } else if (event.key === "j") {
+            event.preventDefault();
+            jumpToHunk(1);
           } else if (event.key === "k") {
             event.preventDefault();
-            jumpToFileOffset(-1);
+            jumpToHunk(-1);
           } else if (event.key === "v") {
             event.preventDefault();
             toggleActiveFileViewed();
@@ -1146,7 +1179,7 @@ function App() {
     }
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
-  }, [picker, sidebarMode, visibleFiles.length, jumpToFileOffset, toggleActiveFileViewed]);
+  }, [picker, sidebarMode, visibleFiles.length, jumpToFileOffset, jumpToHunk, toggleActiveFileViewed, resolvedDiffStyle]);
   const copy = useCallback(async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -1231,6 +1264,7 @@ function App() {
           </svg>
           <b>Local Diff</b>
         </div>
+        {sidebarMode === "changes" && <small className="review-progress">{fileNames.filter(name => viewed.has(name)).length} / {fileNames.length} viewed</small>}
         <div className={`repository-context ${stylex.props(styles.repositoryContext).className}`}>
           <strong className={`repository-name ${stylex.props(styles.repositoryName).className}`} title={data?.root}>
             {data?.root ? data.root.split(/[\\/]/).filter(Boolean).at(-1) || data.root : "Repository"}
@@ -1244,7 +1278,7 @@ function App() {
           type="button"
           className={`header-search ${stylex.props(styles.headerSearchButton).className}`}
           aria-label="Go to file"
-          title={`Go to file (${fileShortcutLabel} or /)`}
+          title={`Go to file (${fileShortcutLabel} or t)`}
           onClick={() => setPicker("files")}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1700,8 +1734,16 @@ function App() {
         </div>
       </dialog>
       {status && (
-        <div className={`status ${stylex.props(styles.status).className}`} role="status">
-          {status}
+        <div className={`status ${stylex.props(styles.status).className}`}>
+          <div className="status-heading">
+            <span role="status">{status}</span>
+            <button type="button" className="status-dismiss" aria-label="Dismiss notification" title="Dismiss notification" onClick={() => {
+              setStatus("");
+              setCopyFallback("");
+            }}>
+              <svg viewBox="0 0 18 18" aria-hidden="true"><path d="m5 5 8 8m0-8-8 8" /></svg>
+            </button>
+          </div>
           {copyFallback && <textarea aria-label="Context to copy" readOnly value={copyFallback} rows={6} onFocus={event => event.currentTarget.select()} />}
         </div>
       )}

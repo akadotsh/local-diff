@@ -207,6 +207,8 @@ export function VirtualizedFile<LAnnotation = undefined>({
   );
 }
 
+export const diffHunkOffsets = new WeakMap<Element, () => number[]>();
+
 export type VirtualizedFileDiffViewProps<LAnnotation = undefined> = Omit<
   FileDiffProps<LAnnotation, undefined>,
   "fileDiff" | "edit" | "editorOptions" | "editStateKey" | "onEditChange" | "onEditComplete" | "renderSearchPanel"
@@ -289,6 +291,12 @@ export function VirtualizedFileDiff<LAnnotation = undefined>({
         forceUpdate,
       );
       instanceRef.current = instance;
+      diffHunkOffsets.set(node, () => latestRef.current.fileDiff.hunks.flatMap(hunk => {
+        const position = hunk.additionCount
+          ? instance.getLinePosition(hunk.additionStart, "additions")
+          : instance.getLinePosition(hunk.deletionStart, "deletions");
+        return position ? [position.top] : [];
+      }));
       instance.hydrate({
         fileDiff: current.fileDiff,
         fileContainer: node,
@@ -296,6 +304,7 @@ export function VirtualizedFileDiff<LAnnotation = undefined>({
         prerenderedHTML: current.prerenderedHTML,
       });
     } else {
+      if (containerRef.current) diffHunkOffsets.delete(containerRef.current);
       instanceRef.current?.cleanUp();
       instanceRef.current = null;
       cleanupFallback();
