@@ -1,3 +1,6 @@
+export type ThemePreference = "system" | "light" | "dark";
+export type ThemeMode = Exclude<ThemePreference, "system">;
+
 export type ThemePaletteId = "pierre" | "github" | "tokyo-night" | "catppuccin" | "vesper" | "rose-pine";
 
 export type ThemePalette = {
@@ -90,4 +93,8 @@ export const THEME_PALETTES: readonly ThemePalette[] = [
 
 export function resolvePalette(id: string | null | undefined): ThemePalette {
   return THEME_PALETTES.find(palette => palette.id === id) ?? THEME_PALETTES[0];
+}
+
+export function resolveThemePreference(saved: string | null | undefined): ThemePreference {
+  return saved === "system" || saved === "light" || saved === "dark" ? saved : "system";
 }

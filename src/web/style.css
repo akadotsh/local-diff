@@ -60,6 +60,14 @@
   --picker-backdrop: #0003;
   --picker-selected: #ffffff0c;
 }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --app-bg: #f4f4f6;
+    --text: #252529;
+    --surface: #ffffff;
+  }
+}
 :root[data-theme="light"] {
   color-scheme: light;
   --app-bg: #f4f4f6;

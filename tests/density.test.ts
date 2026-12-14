@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveDensity, resolveDiffStyle } from '../src/web/density.js';
-import { THEME_PALETTES, resolvePalette } from '../src/web/palettes.js';
+import { THEME_PALETTES, resolvePalette, resolveThemePreference } from '../src/web/palettes.js';
+
+test('theme preference defaults to system while preserving explicit choices', () => {
+  for (const unsetOrInvalid of [null, undefined, '', 'auto', 'invalid']) {
+    assert.equal(resolveThemePreference(unsetOrInvalid), 'system');
+  }
+  for (const explicit of ['system', 'light', 'dark'] as const) {
+    assert.equal(resolveThemePreference(explicit), explicit);
+  }
+});
 
 test('automatic density follows the viewport while explicit choices stay fixed', () => {
   for (const preference of [null, 'auto', 'invalid']) {

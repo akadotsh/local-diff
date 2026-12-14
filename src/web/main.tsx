@@ -55,8 +55,11 @@ import {
 import {
   THEME_PALETTES,
   resolvePalette,
+  resolveThemePreference,
+  type ThemeMode,
   type ThemePalette,
   type ThemePaletteId,
+  type ThemePreference,
 } from "./palettes";
 import {
   attachSmoothScrollController,
@@ -100,8 +103,6 @@ type Selection = {
   context: ReturnType<typeof selectionContext>;
 };
 type ReviewNote = { id: string; context: Selection["context"]; body: string; queued: boolean };
-type ThemePreference = "system" | "light" | "dark";
-type ThemeMode = Exclude<ThemePreference, "system">;
 
 const FileDiffArticle = memo(function FileDiffArticle({
   fileName,
@@ -613,10 +614,9 @@ function App() {
   );
   const [sidebarSettingsOpen, setSidebarSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"appearance" | "diff">("appearance");
-  const [themePreference, setThemePreference] = useState<ThemePreference>(() => {
-    const saved = localStorage.getItem("rex-review-theme");
-    return saved === "system" || saved === "light" || saved === "dark" ? saved : "dark";
-  });
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() =>
+    resolveThemePreference(localStorage.getItem("local-diff-theme")),
+  );
   const [paletteId, setPaletteId] = useState<ThemePaletteId>(() => resolvePalette(localStorage.getItem("local-diff-palette")).id);
   const activePalette = useMemo(() => resolvePalette(paletteId), [paletteId]);
   const [systemTheme, setSystemTheme] = useState<ThemeMode>(() =>
@@ -689,7 +689,7 @@ function App() {
     document.documentElement.dataset.theme = effectiveTheme;
     document.documentElement.dataset.palette = activePalette.id;
     document.documentElement.style.colorScheme = effectiveTheme;
-    localStorage.setItem("rex-review-theme", themePreference);
+    localStorage.setItem("local-diff-theme", themePreference);
     localStorage.setItem("local-diff-palette", activePalette.id);
   }, [effectiveTheme, themePreference, activePalette]);
   useEffect(() => {
