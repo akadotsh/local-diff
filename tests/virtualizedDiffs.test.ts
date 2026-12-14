@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parsePatchWithCacheKey } from '../src/web/parsePatch.js';
 
@@ -21,18 +20,4 @@ test('parses patches into FileDiffMetadata with worker cacheKey attached', () =>
   assert.equal(parsed.type, 'new');
   assert.equal(parsed.cacheKey, 'diff:src/large.ts:sha:new..abcdef1');
   assert.equal(parsed.unifiedLineCount, 2500);
-});
-
-test('replaces standard File and PatchDiff renderers with VirtualizedFile and VirtualizedFileDiff', async () => {
-  const [mainSource, explorerSource, virtualizedSource] = await Promise.all([
-    readFile('src/web/main.tsx', 'utf8'),
-    readFile('src/web/Explorer.tsx', 'utf8'),
-    readFile('src/web/VirtualizedDiffs.tsx', 'utf8'),
-  ]);
-  assert.doesNotMatch(mainSource, /\bPatchDiff\b/);
-  assert.match(mainSource, /\bVirtualizedFileDiff\b/);
-  assert.doesNotMatch(explorerSource, /<File\b/);
-  assert.match(explorerSource, /<VirtualizedFile\b/);
-  assert.match(virtualizedSource, /new PierreDiffs\.VirtualizedFile\b/);
-  assert.match(virtualizedSource, /new PierreDiffs\.VirtualizedFileDiff\b/);
 });

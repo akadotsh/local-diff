@@ -12,10 +12,12 @@ import React, {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { Virtualizer, useVirtualizer, useWorkerPool } from "@pierre/diffs/react";
+import { FileDiff, Virtualizer, WorkerPoolContextProvider, useVirtualizer, useWorkerPool } from "@pierre/diffs/react";
 import { activeArticle } from "./activeArticle";
 import {
   DEFAULT_VIRTUAL_FILE_METRICS,
+  VirtualizedFileDiff,
+  type FileDiffOptions,
   type DiffLineAnnotation,
   type FileDiffContentsLoader,
   type FileDiffLoadedFiles,
@@ -24,14 +26,15 @@ import {
 import { detectAutoCollapse } from "../shared/autoCollapse";
 import { diffCacheKey, fileCacheKey } from "../shared/cacheKey";
 import type { DiffFileSummary } from "../shared/diffSummary";
-import { getClientParseDiffOptions, resolvePreferredDiffLib } from "./diffEngine";
+import { parseDiffOptions } from "./diffEngine";
 import {
   createPatchLoadCoordinator,
   normalizeDiffPayload,
   type PatchFetchPriority,
 } from "./progressiveDiff";
-import { diffHunkOffsets, VirtualizedFileDiff } from "./VirtualizedDiffs";
-import { SharedWorkerPoolProvider } from "./workerPool";
+import { parsePatchWithCacheKey } from "./parsePatch";
+import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
+import { clampWorkerPoolSize, WORKER_AST_CACHE_SIZE } from "./workerPoolConfig";
 import {
   patchLineTotals,
   reviewMessage,
@@ -65,13 +68,25 @@ import {
   attachSmoothScrollController,
   estimateDiffPlaceholderHeight,
   scrollArticleToTop,
+  terminalScrollBoost,
 } from "./virtualizerSync";
 
 const initialPalette = resolvePalette(typeof localStorage !== "undefined" ? localStorage.getItem("local-diff-palette") : null);
-const preferredDiffLib = resolvePreferredDiffLib();
+const poolOptions = {
+  workerFactory: () => new DiffsWorker({ name: "local-diff-shiki" }),
+  poolSize: clampWorkerPoolSize(navigator.hardwareConcurrency),
+  totalASTLRUCacheSize: WORKER_AST_CACHE_SIZE,
+};
+const { preferredDiffLib } = parseDiffOptions;
 const workerHighlighterOptions = {
   theme: { dark: initialPalette.darkTheme, light: initialPalette.lightTheme },
   preferredDiffLib,
+};
+
+const diffInstances = new WeakMap<Element, VirtualizedFileDiff>();
+const trackDiff: FileDiffOptions<undefined, undefined>["onPostRender"] = (node, instance, phase) => {
+  if (phase === "unmount") diffInstances.delete(node);
+  else if (instance instanceof VirtualizedFileDiff) diffInstances.set(node, instance);
 };
 
 const Explorer = lazy(() => import("./Explorer").then(m => ({ default: m.Explorer })));
@@ -206,8 +221,6 @@ const FileDiffArticle = memo(function FileDiffArticle({
     };
   }, [mode]);
 
-  const parseDiffOptions = useMemo(() => getClientParseDiffOptions(), []);
-
   const options = useMemo(() => ({
     unsafeCSS: `:host { --diffs-bg: ${effectiveTheme === "light" ? palette.lightDiffBg : palette.darkDiffBg}; }`,
     theme: effectiveTheme === "light" ? palette.lightTheme : palette.darkTheme,
@@ -218,11 +231,12 @@ const FileDiffArticle = memo(function FileDiffArticle({
     collapsedContextThreshold: 2,
     loadDiffFiles,
     parseDiffOptions,
+    onPostRender: trackDiff,
     enableLineSelection: true,
     onLineSelectionEnd: (range: DiffSelection | null) => {
       if (patch) onSelectRange(range, patch);
     },
-  }), [effectiveTheme, palette, resolvedDiffStyle, wrapLines, loadDiffFiles, parseDiffOptions, onSelectRange, patch]);
+  }), [effectiveTheme, palette, resolvedDiffStyle, wrapLines, loadDiffFiles, onSelectRange, patch]);
 
   const annotations = useMemo<DiffLineAnnotation[]>(() => selectedRange ? [{
     side: selectedRange.endSide ?? selectedRange.side ?? "additions",
@@ -290,12 +304,18 @@ const FileDiffArticle = memo(function FileDiffArticle({
     [added, deleted, patch],
   );
   const shouldAutoCollapse = Boolean(autoCollapse && !isExpanded);
+  const fileDiff = useMemo(
+    () => !isViewed && !shouldAutoCollapse && patch?.trim() ? parsePatchWithCacheKey(patch, patchCacheKey) : undefined,
+    [isViewed, shouldAutoCollapse, patch, patchCacheKey],
+  );
+  const [nearViewport, setNearViewport] = useState(false);
   const needsLazyPatch = patch === undefined && !isViewed && !shouldAutoCollapse;
 
   useEffect(() => {
     if (!needsLazyPatch) return;
     const element = articleRef.current;
     if (!element || typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
       onNeedPatch(fileName, "normal");
       return;
     }
@@ -305,12 +325,13 @@ const FileDiffArticle = memo(function FileDiffArticle({
         for (const entry of entries) {
           if (entry.isIntersecting) {
             observer.disconnect();
+            setNearViewport(true);
             onNeedPatch(fileName, "normal");
             break;
           }
         }
       },
-      { root, rootMargin: "600px 0px" },
+      { root, rootMargin: `${DIFF_VIRTUALIZER_CONFIG.overscrollSize}px 0px` },
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -364,7 +385,7 @@ const FileDiffArticle = memo(function FileDiffArticle({
           </div>
         </div>
       ) : patch === undefined ? (
-        <div style={{ minHeight: estimatedPlaceholderHeight }}>
+        <div style={{ minHeight: estimatedPlaceholderHeight, contentVisibility: "auto" }}>
           <div className={`auto-collapsed-diff ${stylex.props(styles.autoCollapsedCard).className}`}>
             <div className={stylex.props(styles.autoCollapsedTitle).className}>
               <span className={stylex.props(styles.autoCollapsedPath).className}>{fileName}</span>
@@ -391,11 +412,11 @@ const FileDiffArticle = memo(function FileDiffArticle({
             </div>
           ) : (
             <div className="file-loading" style={{ minHeight: Math.min(220, Math.max(56, estimatedPlaceholderHeight - 48)) }}>
-              <LoadingStatus label={`Loading ${fileName}`} />
+              {nearViewport && <LoadingStatus label={`Loading ${fileName}`} />}
             </div>
           )}
         </div>
-      ) : !patch.trim() ? (
+      ) : !fileDiff ? (
         <div className={`auto-collapsed-diff ${stylex.props(styles.autoCollapsedCard).className}`}>
           <div className={stylex.props(styles.autoCollapsedTitle).className}>
             <span className={stylex.props(styles.autoCollapsedPath).className}>{fileName}</span>
@@ -409,9 +430,8 @@ const FileDiffArticle = memo(function FileDiffArticle({
           </div>
         </div>
       ) : (
-        <VirtualizedFileDiff
-          patch={patch}
-          cacheKey={patchCacheKey}
+        <FileDiff
+          fileDiff={fileDiff}
           selectedLines={selectedRange}
           lineAnnotations={annotations}
           renderAnnotation={renderAnnotation}
@@ -432,7 +452,7 @@ function VirtualizerBridge({
   onScrollingChange,
 }: {
   virtualizerRef: React.MutableRefObject<DiffVirtualizer | undefined>;
-  onActiveScrollFrame: (scroller: HTMLElement) => void;
+  onActiveScrollFrame: (scroller: HTMLElement, delta: number) => void;
   onScrollingChange: (moving: boolean) => void;
 }) {
   const virtualizer = useVirtualizer();
@@ -625,6 +645,27 @@ function App() {
   const effectiveTheme: ThemeMode = themePreference === "system" ? systemTheme : themePreference;
   const sidebarSettingsDialogRef = useRef<HTMLDialogElement>(null);
   const layoutRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const pane = layoutRef.current;
+    if (!isTerminalHost || !pane) return;
+    let previousTime = -Infinity;
+    let previousDelta = 0;
+    const boostScroll = (event: WheelEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest(".inline-composer")) return;
+      const scroller = target.closest(".code-scroll");
+      if (!scroller) return;
+      const elapsed = previousDelta * event.deltaY > 0 ? event.timeStamp - previousTime : Infinity;
+      previousTime = event.timeStamp;
+      previousDelta = event.deltaY;
+      const boost = terminalScrollBoost(event.deltaY, elapsed);
+      if (boost) scroller.scrollBy(0, boost);
+    };
+    pane.addEventListener("wheel", boostScroll, { passive: true });
+    return () => pane.removeEventListener("wheel", boostScroll);
+  }, []);
   const previousDiffX = useRef<number | null>(null);
   useLayoutEffect(() => {
     const content =
@@ -1077,7 +1118,13 @@ function App() {
     let target = direction * Infinity;
     for (const article of scroller.querySelectorAll("article[data-file]")) {
       const container = article.querySelector("diffs-container");
-      const offsets = container && diffHunkOffsets.get(container)?.();
+      const instance = container && diffInstances.get(container);
+      const offsets = instance?.fileDiff?.hunks.flatMap(hunk => {
+        const position = hunk.additionCount
+          ? instance.getLinePosition(hunk.additionStart, "additions")
+          : instance.getLinePosition(hunk.deletionStart, "deletions");
+        return position ? [position.top] : [];
+      });
       const origin = (offsets?.length && container ? container : article).getBoundingClientRect().top - top;
       for (const offset of offsets?.length ? offsets : [0]) {
         const distance = origin + offset;
@@ -1087,7 +1134,7 @@ function App() {
     if (Number.isFinite(target)) scroller.scrollTop += target;
   }, []);
   const commands: QuickCommand[] = [
-    { label: "Go to File", shortcut: `${fileShortcutLabel} / /`, run: () => setPicker("files") },
+    { label: "Go to File", shortcut: `${fileShortcutLabel} / t`, run: () => setPicker("files") },
     { label: "View: Show Changes", run: () => { setSidebarMode("changes"); setMobileView("diff"); } },
     { label: "View: Show Explorer", run: () => { showExplorer(); setSidebarOpen(true); setMobileView("files"); } },
     { label: "View: Toggle Sidebar", run: () => setSidebarOpen(!sidebarOpen) },
@@ -1219,25 +1266,87 @@ function App() {
   }, [requestFilePatch]);
   const diffMetrics = useMemo(() => ({
     ...DEFAULT_VIRTUAL_FILE_METRICS,
-    hunkLineCount: 25,
     lineHeight: density === "comfortable" ? 22 : 19,
   }), [density]);
   const diffStyle = useMemo(() => ({
     "--diffs-font-size": density === "comfortable" ? "14px" : "12px",
     "--diffs-line-height": `${diffMetrics.lineHeight}px`,
   } as React.CSSProperties), [density, diffMetrics.lineHeight]);
-  const handleActiveScrollFrame = useCallback((scroller: HTMLElement) => {
+  const diffArticles = useMemo(() => fileSummaries.map((summary) => {
+    const resolvedPatch = inlinePatches[summary.name]
+      ?? (loadedPatches[summary.name]?.signature === summary.signature
+        ? loadedPatches[summary.name].patch
+        : undefined);
+    return (
+      <FileDiffArticle
+        key={summary.name}
+        fileName={summary.name}
+        oldPath={summary.oldPath}
+        oldSha={summary.oldSha}
+        newSha={summary.newSha}
+        patch={resolvedPatch}
+        patchError={patchErrors[summary.name]}
+        added={summary.added}
+        deleted={summary.deleted}
+        binary={summary.binary}
+        patchBytes={summary.patchBytes}
+        mode={mode}
+        ignoreWhitespace={ignoreWhitespace}
+        gitStatus={data?.statuses?.[summary.name] || "  "}
+        onStage={changeStage}
+        isViewed={viewed.has(summary.name)}
+        isExpanded={expandedFiles.has(summary.name)}
+        effectiveTheme={effectiveTheme}
+        palette={activePalette}
+        resolvedDiffStyle={resolvedDiffStyle}
+        wrapLines={wrapLines}
+        diffMetrics={diffMetrics}
+        diffStyle={diffStyle}
+        selectedRange={resolvedPatch && selection?.patch === resolvedPatch ? selection.range : null}
+        draft={resolvedPatch && selection?.patch === resolvedPatch ? draft : undefined}
+        selectedContext={resolvedPatch && selection?.patch === resolvedPatch ? selection.context : undefined}
+        repoRoot={data?.root || ""}
+        onUnview={unviewFile}
+        onExpand={expandCollapsedFile}
+        onNeedPatch={requestFilePatch}
+        onSelectRange={choose}
+        onClearSelection={clearSelection}
+        onCopy={copy}
+        onStatus={setStatus}
+      />
+    );
+  }), [
+    fileSummaries, inlinePatches, loadedPatches, patchErrors, mode, ignoreWhitespace, data, changeStage,
+    viewed, expandedFiles, effectiveTheme, activePalette, resolvedDiffStyle, wrapLines, diffMetrics,
+    diffStyle, selection, draft, unviewFile, expandCollapsedFile, requestFilePatch, choose, clearSelection, copy, setStatus,
+  ]);
+  const prefetchedFile = useRef<string | undefined>(undefined);
+  const handleActiveScrollFrame = useCallback((scroller: HTMLElement, delta: number) => {
     if (suppressScrollActiveRef.current) return;
-    const current = activeArticle(scroller.getElementsByTagName("article"), scroller.getBoundingClientRect().top + 40);
+    const articles = scroller.getElementsByTagName("article");
+    const bounds = scroller.getBoundingClientRect();
+    const current = activeArticle(articles, bounds.top + 40);
     const name = current?.dataset.file;
     if (name && name !== activeFileRef.current) {
       activeFileRef.current = name;
       React.startTransition(() => setActiveFile(name));
     }
-  }, []);
+    // Look eight frames ahead only beyond the observer's existing prefetch margin.
+    const lead = Math.min(Math.abs(delta) * 8, bounds.height * 2);
+    if (lead <= DIFF_VIRTUALIZER_CONFIG.overscrollSize) return;
+    const ahead = activeArticle(articles, delta > 0 ? bounds.bottom + lead : bounds.top - lead);
+    const next = ahead?.dataset.file;
+    if (next && next !== name && next !== prefetchedFile.current) {
+      prefetchedFile.current = next;
+      requestVisibleFilePatch(next, "normal");
+    }
+  }, [requestVisibleFilePatch]);
   const handleScrollingChange = useCallback((moving: boolean) => {
     scrollingRef.current = moving;
-    if (!moving) schedulePatches();
+    if (!moving) {
+      prefetchedFile.current = undefined;
+      schedulePatches();
+    }
   }, [schedulePatches]);
   const showDiffMobile = useCallback(() => setMobileView("diff"), []);
   return (
@@ -1441,50 +1550,7 @@ function App() {
           {!data ? (
             !loadError && <div className="file-loading"><LoadingStatus label="Loading changes" /></div>
           ) : fileSummaries.length ? (
-            fileSummaries.map((summary) => {
-              const resolvedPatch = inlinePatches[summary.name]
-                ?? (loadedPatches[summary.name]?.signature === summary.signature
-                  ? loadedPatches[summary.name].patch
-                  : undefined);
-              return (
-                <FileDiffArticle
-                  key={summary.name}
-                  fileName={summary.name}
-                  oldPath={summary.oldPath}
-                  oldSha={summary.oldSha}
-                  newSha={summary.newSha}
-                  patch={resolvedPatch}
-                  patchError={patchErrors[summary.name]}
-                  added={summary.added}
-                  deleted={summary.deleted}
-                  binary={summary.binary}
-                  patchBytes={summary.patchBytes}
-                  mode={mode}
-                  ignoreWhitespace={ignoreWhitespace}
-                  gitStatus={data?.statuses?.[summary.name] || "  "}
-                  onStage={changeStage}
-                  isViewed={viewed.has(summary.name)}
-                  isExpanded={expandedFiles.has(summary.name)}
-                  effectiveTheme={effectiveTheme}
-                  palette={activePalette}
-                  resolvedDiffStyle={resolvedDiffStyle}
-                  wrapLines={wrapLines}
-                  diffMetrics={diffMetrics}
-                  diffStyle={diffStyle}
-                  selectedRange={resolvedPatch && selection?.patch === resolvedPatch ? selection.range : null}
-                  draft={resolvedPatch && selection?.patch === resolvedPatch ? draft : undefined}
-                  selectedContext={resolvedPatch && selection?.patch === resolvedPatch ? selection.context : undefined}
-                  repoRoot={data?.root || ""}
-                  onUnview={unviewFile}
-                  onExpand={expandCollapsedFile}
-                  onNeedPatch={requestFilePatch}
-                  onSelectRange={choose}
-                  onClearSelection={clearSelection}
-                  onCopy={copy}
-                  onStatus={setStatus}
-                />
-              );
-            })
+            diffArticles
           ) : (
             <div className={`empty-state ${stylex.props(styles.emptyState).className}`}>
               <div className={`empty-icon ${stylex.props(styles.emptyIcon).className}`}>
@@ -1719,7 +1785,7 @@ function App() {
                   <span className={stylex.props(styles.shortcutKeys).className}><kbd>Shift</kbd><kbd>T</kbd></span>
                 </div>
                 <div className={`shortcut-row ${stylex.props(styles.shortcutRow).className}`}>
-                  <span>Next / previous changed file</span>
+                  <span>Next / previous hunk</span>
                   <span className={stylex.props(styles.shortcutKeys).className}><kbd>j</kbd><kbd>k</kbd></span>
                 </div>
                 <div className={`shortcut-row ${stylex.props(styles.shortcutRow).className}`}>
@@ -1728,7 +1794,7 @@ function App() {
                 </div>
                 <div className={`shortcut-row ${stylex.props(styles.shortcutRow).className}`}>
                   <span>Go to file / Command palette</span>
-                  <span className={stylex.props(styles.shortcutKeys).className}><kbd>/</kbd><kbd>?</kbd></span>
+                  <span className={stylex.props(styles.shortcutKeys).className}><kbd>t</kbd><kbd>?</kbd></span>
                 </div>
               </div>
             </section>
@@ -1770,10 +1836,13 @@ class ErrorBoundary extends React.Component<
     );
   }
 }
+const app = <App />;
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
-    <SharedWorkerPoolProvider highlighterOptions={workerHighlighterOptions}>
-      <App />
-    </SharedWorkerPoolProvider>
+    {typeof Worker === "undefined" ? app : (
+      <WorkerPoolContextProvider poolOptions={poolOptions} highlighterOptions={workerHighlighterOptions}>
+        {app}
+      </WorkerPoolContextProvider>
+    )}
   </ErrorBoundary>,
 );

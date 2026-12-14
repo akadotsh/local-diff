@@ -115,18 +115,26 @@ export function scrollArticleToTop(
   align();
 }
 
+// Keep fine adjustments native. Ramp from 1.5x to 2x only during sustained fast flicks.
+export function terminalScrollBoost(delta: number, elapsedMs: number): number {
+  if (Math.abs(delta) <= 4) return 0;
+  const speed = Math.abs(delta) / Math.max(8, elapsedMs);
+  return delta * Math.min(1, Math.max(0.5, speed / 8));
+}
+
 export function attachSmoothScrollController({
   scroller, virtualizer, onActiveScrollFrame, onScrollingChange,
 }: {
   scroller: HTMLElement;
   virtualizer?: Virtualizer;
-  onActiveScrollFrame?: (scroller: HTMLElement) => void;
+  onActiveScrollFrame?: (scroller: HTMLElement, delta: number) => void;
   onScrollingChange?: (moving: boolean) => void;
 }) {
   let moving = false;
   let frame: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastTop = scroller.scrollTop;
+  let frameTop = lastTop;
 
   // Native scrollbar drags need not deliver pointer events. Leave scroll ownership
   // with the browser throughout motion, including wheel and touch momentum.
@@ -154,7 +162,9 @@ export function attachSmoothScrollController({
     if (onActiveScrollFrame && frame === undefined) {
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        onActiveScrollFrame(scroller);
+        const delta = lastTop - frameTop;
+        frameTop = lastTop;
+        onActiveScrollFrame(scroller, delta);
       });
     }
   };

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Virtualizer } from '@pierre/diffs';
-import { attachSmoothScrollController, estimateDiffPlaceholderHeight, flushVirtualizer, scrollArticleToTop } from '../src/web/virtualizerSync.js';
+import { attachSmoothScrollController, estimateDiffPlaceholderHeight, flushVirtualizer, scrollArticleToTop, terminalScrollBoost } from '../src/web/virtualizerSync.js';
 
 test('flushes newly visible virtualized diffs and hides offscreen ones synchronously before paint', () => {
   const events: string[] = [];
@@ -77,7 +77,7 @@ test('fast scroll keeps the scheduler callable, coalesces tracking and restores 
   try {
     const scroller = Object.assign(new EventTarget(), { scrollTop: 0, onscrollend: null }) as unknown as HTMLElement;
     const changes: boolean[] = [];
-    const positions: number[] = [];
+    const positions: number[][] = [];
     let renders = 0;
     const virtualizer = {
       computeRenderRangeAndEmit: () => { renders++; },
@@ -87,7 +87,7 @@ test('fast scroll keeps the scheduler callable, coalesces tracking and restores 
     const original = virtualizer.getScrollAnchor;
     const controller = attachSmoothScrollController({
       scroller, virtualizer: virtualizer as unknown as Virtualizer,
-      onActiveScrollFrame: node => positions.push(node.scrollTop),
+      onActiveScrollFrame: (node, delta) => positions.push([node.scrollTop, delta]),
       onScrollingChange: moving => changes.push(moving),
     });
     for (let i = 1; i <= 100; i++) {
@@ -101,7 +101,11 @@ test('fast scroll keeps the scheduler callable, coalesces tracking and restores 
     assert.equal(frames.size, 1);
     frames.get(1)!(0);
     frames.clear();
-    assert.deepEqual(positions, [300000]);
+    scroller.scrollTop -= 120;
+    scroller.dispatchEvent(new Event('scroll'));
+    frames.get(1)!(16);
+    frames.clear();
+    assert.deepEqual(positions, [[300000, 300000], [299880, -120]]);
     scroller.dispatchEvent(new Event('scrollend'));
     assert.deepEqual(changes, [true, false]);
     assert.equal(virtualizer.getScrollAnchor(), 'anchor');
@@ -123,4 +127,12 @@ test('large additions reserve all rows without inventing context or separators',
   for (const diffStyle of ['unified', 'split'] as const) {
     assert.equal(estimateDiffPlaceholderHeight({ ...metrics, diffStyle, added: 500, deleted: 0 }), 10052);
   }
+});
+
+test('terminal boost preserves small adjustments and caps fast flicks at double travel', () => {
+  assert.equal(terminalScrollBoost(4, 1), 0);
+  assert.equal(terminalScrollBoost(-40, Infinity), -20);
+  assert.equal(terminalScrollBoost(40, 17), 20);
+  assert.equal(terminalScrollBoost(96, 16), 72);
+  assert.equal(terminalScrollBoost(-120, 0), -120);
 });

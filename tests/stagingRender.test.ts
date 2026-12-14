@@ -32,7 +32,7 @@ test('staging preserves unchanged row and diff props and keeps pending state in 
         build.onLoad({ filter: /[.]css$/ }, () => ({ contents: '', loader: 'js' }));
         build.onResolve({ filter: /^@pierre\\/diffs/ }, () => ({ path: 'diffs', namespace: 'stub' }));
         build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents:
-          'export const File = () => null; export const PatchDiff = () => null; export const Virtualizer = () => null; export const WorkerPoolContextProvider = () => null; export const useVirtualizer = () => undefined; export const useWorkerPool = () => undefined; export const DEFAULT_VIRTUAL_FILE_METRICS = {};'
+          'export const File = () => null; export const FileDiff = () => null; export class VirtualizedFileDiff {} export default class Worker {} export const Virtualizer = () => null; export const WorkerPoolContextProvider = () => null; export const useVirtualizer = () => undefined; export const useWorkerPool = () => undefined; export const DEFAULT_VIRTUAL_FILE_METRICS = {};'
         }));
       } }], loader: { '.svg': 'text' },
     });
@@ -91,6 +91,8 @@ test('staging preserves unchanged row and diff props and keeps pending state in 
     const rowBefore = renderRow(rowsBefore[0].props);
     assert.equal(elements(rowBefore, node => node.props['data-action']).length, 0);
     const renderArticle = renderer(FileDiffArticle.type);
+    const unloaded = renderArticle({ ...diffsBefore[0].props, patch: undefined });
+    assert.equal(elements(unloaded, node => node.props.label === 'Loading first.ts').length, 0);
     const articleBefore = renderArticle(diffsBefore[0].props);
     const patchView = elements(articleBefore, node => node.props.renderHeaderMetadata)[0];
     assert.equal(elements(patchView.props.renderHeaderFilenameSuffix(), node => node.type === FileStageActions).length, 0);
@@ -135,6 +137,7 @@ test('staging preserves unchanged row and diff props and keeps pending state in 
     const beforeRemoval = renderApp();
     const remainingRow = elements(beforeRemoval, node => node.type === FileChangeRow)[1];
     const remainingDiff = elements(beforeRemoval, node => node.type === FileDiffArticle)[1];
+    assert.equal(remainingDiff, diffsAfter[1], 'changing only the active file reuses the diff list');
     globalThis.testSnapshot = { ...globalThis.testSnapshot, patch: patch.slice(patch.indexOf('diff --git a/second.ts')) };
     const firstRequest = diffsAfter[0].props.onStage('first.ts', 'stage');
     const queuedRequest = diffsAfter[1].props.onStage('second.ts', 'stage');

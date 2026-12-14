@@ -28,6 +28,8 @@ async function checkViewer() {
       page = webContents.getAllWebContents().find(contents => contents.getURL() === new URL(url).href);
       return page;
     }, 'Pixel WebView');
+    let nativeCursor = '';
+    page.on('cursor-changed', (_event, type) => { nativeCursor = type; });
     const evaluate = async code => {
       try { return await page.executeJavaScript(code); }
       catch (error) { throw new Error(code + '\n' + error.message); }
@@ -50,6 +52,44 @@ async function checkViewer() {
     const key = async (...keys) => {
       await run('rex', ['send-key', '-s', identity.session, '-b', identity.block, ...keys]);
     };
+    const diff = 'document.querySelector("article diffs-container").shadowRoot';
+    const scroller = 'document.querySelector(".diff-content .code-scroll")';
+    const hasLine = line => `${diff}.querySelector('[data-line="${line}"]') != null`;
+    await expect(hasLine(4), 'first hunk visible');
+    assert.equal(await evaluate(hasLine(800)), false, 'offscreen lines are virtualized');
+    const wheelPoint = await evaluate(`(() => {
+      const rect = ${scroller}.getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    const wheel = deltaY => page.sendInputEvent({
+      type: 'mouseWheel', ...wheelPoint, deltaX: 0, deltaY, wheelTicksY: deltaY / 40,
+      hasPreciseScrollingDeltas: true, canScroll: true,
+    });
+    wheel(-40);
+    await expect(`${scroller}.scrollTop === 60`, 'terminal wheel travels 50% farther');
+    wheel(2);
+    await expect(`${scroller}.scrollTop === 58`, 'fine adjustment stays precise');
+    await evaluate(`${scroller}.scrollTop = 0`);
+    passed.push('accelerated terminal scrolling and precise small adjustments');
+    await key('j');
+    await expect(`${scroller}.scrollTop > 4`, 'next hunk scrolls within a file');
+    await evaluate(`${scroller}.scrollTop = 0`);
+    await expect(`!${diff}.querySelector('[data-line="8"]')`, 'unchanged context initially hidden');
+    await evaluate(`${diff}.querySelector('[data-expand-button]').click()`);
+    await expect(hasLine(8), 'expanded context loaded');
+    const point = await evaluate(`(() => {
+      const rect = ${diff}.querySelector('[data-column-number="4"]').getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    page.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
+    page.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
+    await expect('document.querySelector(".inline-composer textarea") != null', 'gutter selection opens composer');
+    await evaluate('document.querySelector(".composer-close").click()');
+    await evaluate(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
+    await expect(hasLine(800), 'last line rendered on scroll');
+    await evaluate(`${scroller}.scrollTop = 0`);
+    await expect(hasLine(4), 'first hunk restored');
+    passed.push('virtualized scrolling, hunk navigation, context expansion and gutter selection');
     const query = async text => {
       await evaluate(`document.querySelector('.quick-switcher input').focus()`);
       if (/^[a-z]+$/.test(text)) await key(...text);
@@ -99,15 +139,15 @@ async function checkViewer() {
     passed.push('native select-all, replacement and undo in ordinary inputs and textareas without app handlers');
     passed.push('Cmd+P through Rex/Pixel, viewport fit, Escape and focus restoration');
     await evaluate(`document.activeElement?.blur()`);
-    await key('/');
-    await expect('document.querySelector(".quick-switcher[open] input") === document.activeElement', '/ opens file picker');
+    await key('t');
+    await expect('document.querySelector(".quick-switcher[open] input") === document.activeElement', 't opens file picker');
     await key('escape');
-    await expect('!document.querySelector(".quick-switcher")', '/ picker dismissed');
+    await expect('!document.querySelector(".quick-switcher")', 't picker dismissed');
     await key('ctrl+k');
     await expect('document.querySelector(".quick-switcher[open]")?.getAttribute("aria-label") === "Command palette"', 'Ctrl+K opens command palette');
     await key('escape');
     await expect('!document.querySelector(".quick-switcher")', 'Ctrl+K palette dismissed');
-    passed.push('/ and Ctrl+K fallbacks that terminals do not intercept');
+    passed.push('t and Ctrl+K fallbacks that terminals do not intercept');
     await openPicker('ctrl+p');
     await query('missing-file');
     await expect('document.querySelector(".quick-switcher [role=status]")?.textContent === "No matches."', 'no matches');
@@ -164,7 +204,7 @@ async function checkViewer() {
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
     await fs.writeFile(join(scratch, 'pixel-settings.png'), (await page.capturePage()).toPNG());
     await key('escape');
-    await expect('!document.querySelector("dialog[open]")', 'settings closed');
+    await expect(`!document.querySelector("dialog[open]") && document.querySelector('.sidebar-settings-trigger').getAttribute('aria-expanded') === 'false'`, 'settings closed');
     await evaluate(`(() => { const trigger = document.querySelector('button[aria-label="Sidebar settings"]'); trigger.focus(); trigger.click(); })()`);
     await expect(`document.querySelector('.settings-dialog').open`, 'settings button opens dialog');
     await key('escape');
@@ -230,8 +270,6 @@ async function checkViewer() {
     assert.equal(await cursor('.theme-choice'), 'pointer');
     await key('escape');
     await expect('!document.querySelector("dialog[open]")', 'settings dismissed for cursor checks');
-    let nativeCursor = '';
-    page.on('cursor-changed', (_event, type) => { nativeCursor = type; });
     const { cursorShapeFor } = require(join(require.resolve('@zenbu-labs/pixel/package.json'), '..', 'dist/web/cursor.js'));
     const hover = async (selector, shape, modifiers = []) => {
       const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:Math.round(rect.x + rect.width / 2),y:Math.round(rect.y + rect.height / 2)}; })()`);
@@ -286,11 +324,15 @@ async function main() {
     await fs.writeFile(join(root, 'src/components/Button.tsx'), 'export const Button = () => <button>Source preview</button>;\n');
     await fs.writeFile(join(root, 'empty.ts'), '');
     await Promise.all(Array.from({ length: 12 }, (_, index) => fs.writeFile(join(root, `src/components/Panel${index}.tsx`), 'export {};\n')));
-    await fs.writeFile(join(root, 'review.ts'), 'export const value = 1;\n');
+    const review = changed => Array.from({ length: 800 }, (_, i) => {
+      const value = changed && (i === 3 || i === 50 || i >= 650) ? -1 : i;
+      return `export const item${i} = ${value};\n`;
+    }).join('');
+    await fs.writeFile(join(root, 'review.ts'), review(false));
     await run('git', ['init', '-q'], { cwd: root });
     await run('git', ['add', '.'], { cwd: root });
     await run('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'base'], { cwd: root });
-    await fs.writeFile(join(root, 'review.ts'), 'export const value = 2;\n');
+    await fs.writeFile(join(root, 'review.ts'), review(true));
     const { startServer } = await import('../dist-node/server.js');
     server = await startServer(root, 0);
     const url = `http://127.0.0.1:${server.address().port}`;

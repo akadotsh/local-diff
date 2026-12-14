@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { contentHash, diffCacheKey, extractPatchIndexShas, fileCacheKey, isValidGitBlobSha } from '../src/shared/cacheKey.js';
 import { clampWorkerPoolSize, MAX_WORKER_POOL_SIZE, MIN_WORKER_POOL_SIZE } from '../src/web/workerPoolConfig.js';
 
-test('caps worker pool size between 2 and 4 workers and wires Vite ?worker singleton', async () => {
+test('caps worker pool size between 2 and 4 workers', () => {
   assert.equal(clampWorkerPoolSize(undefined), MIN_WORKER_POOL_SIZE);
   assert.equal(clampWorkerPoolSize(0), MIN_WORKER_POOL_SIZE);
   assert.equal(clampWorkerPoolSize(1), MIN_WORKER_POOL_SIZE);
@@ -13,10 +12,6 @@ test('caps worker pool size between 2 and 4 workers and wires Vite ?worker singl
   assert.equal(clampWorkerPoolSize(4), 4);
   assert.equal(clampWorkerPoolSize(8), MAX_WORKER_POOL_SIZE);
   assert.equal(clampWorkerPoolSize(16), MAX_WORKER_POOL_SIZE);
-
-  const workerPoolSource = await readFile('src/web/workerPool.tsx', 'utf8');
-  assert.match(workerPoolSource, /@pierre\/diffs\/worker\/worker\.js\?worker/);
-  assert.match(workerPoolSource, /getOrCreateWorkerPoolSingleton/);
 });
 
 test('generates stable Git blob SHA and content-hash cacheKeys for files and diffs', () => {

@@ -4,10 +4,9 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { createPortal } from "react-dom";
-import { Virtualizer, useVirtualizer } from "@pierre/diffs/react";
+import { File, Virtualizer, useVirtualizer } from "@pierre/diffs/react";
 import type { FileContents, LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import { fileCacheKey } from "../shared/cacheKey";
-import { VirtualizedFile } from "./VirtualizedDiffs";
 import { attachSmoothScrollController } from "./virtualizerSync";
 import { prepareFileTreeInput, type GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
@@ -319,7 +318,7 @@ export const Explorer = forwardRef<ExplorerHandle, {
         : previewError ? <div className={`empty-state ${stylex.props(styles.emptyState).className}`} role="alert"><h1>Could not preview file</h1><p>{previewError}</p></div>
         : !displayed ? <div className="file-loading" key={selected}><LoadingStatus label={`Loading ${selected}`} /></div>
         : markdown && markdownPreview ? <><div className={`markdown-preview-toolbar ${stylex.props(styles.markdownPreviewToolbar).className}`}><span>{selected}</span><button onClick={() => setMarkdownPreview(false)}>Source</button></div><article className={`markdown-preview ${stylex.props(styles.markdownPreview).className}`} dangerouslySetInnerHTML={{ __html: sanitizedMarkdown }} /></>
-        : <><div className={`source-toolbar ${stylex.props(styles.sourceToolbar).className}`}>{markdown && <button onClick={() => setMarkdownPreview(true)}>Preview</button>}</div><VirtualizedFile file={displayed} options={fileViewerOptions} selectedLines={selectedLines} lineAnnotations={annotations} renderAnnotation={renderAnnotation} />{!displayed.contents && <p className="source-empty">This file is empty.</p>}</>}
+        : <><div className={`source-toolbar ${stylex.props(styles.sourceToolbar).className}`}>{markdown && <button onClick={() => setMarkdownPreview(true)}>Preview</button>}</div><File file={displayed} options={fileViewerOptions} selectedLines={selectedLines} lineAnnotations={annotations} renderAnnotation={renderAnnotation} />{!displayed.contents && <p className="source-empty">This file is empty.</p>}</>}
 
       </Virtualizer>
       <div ref={horizontalScroll} className="source-horizontal-scroll" aria-label="Scroll file horizontally" tabIndex={0}
