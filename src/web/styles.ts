@@ -337,7 +337,7 @@ export const styles = stylex.create({
     alignItems: "center",
     gap: "7px",
     marginTop: "auto",
-    padding: "20px 4px 2px",
+    padding: "8px 4px 2px",
     color: "var(--muted)",
     fontSize: "10px",
     whiteSpace: "nowrap",

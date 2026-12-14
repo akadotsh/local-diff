@@ -177,7 +177,9 @@ export const Explorer = forwardRef<ExplorerHandle, {
   }), [token]);
   const { model } = useFileTree({ paths: [], icons: { set: "standard", colored: false }, initialExpansion: "closed", renaming: false, dragAndDrop: false,
     onSelectionChange: paths => { const path = paths[paths.length - 1]; if (path && model.getItem(path)?.isDirectory() === false) openFile(path); },
-    unsafeCSS: ":host { font-family: -apple-system, BlinkMacSystemFont, sans-serif; }",
+    unsafeCSS: `:host { font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+      :host > svg { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+      [data-type="item"]:not(:focus-visible)::before { content: none; outline: none; }`,
   });
   const previousPaths = useRef<readonly string[] | undefined>(undefined);
   const [pathsVersion, setPathsVersion] = useState(0);

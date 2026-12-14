@@ -560,6 +560,16 @@ body[data-density="compact"] .review-notes { padding-block: 6px; }
 
 [hidden] { display: none !important; }
 .sidebar-modes button[aria-pressed="true"] { color: var(--text); background: var(--selected); }
+.repository-tree {
+  --trees-focus-ring-color-override: var(--outline-border);
+  --trees-selected-focused-border-color-override: var(--outline-border);
+}
+:root[data-focus-source="pointer"] .repository-tree,
+:root[data-focus-source="escape"] .repository-tree {
+  --trees-focus-ring-width-override: 0px;
+  --trees-focus-ring-color-override: transparent;
+  --trees-selected-focused-border-color-override: transparent;
+}
 .explorer-sidebar p, .source-empty { color: var(--muted); padding: 0 12px; }
 @media (max-width: 560px) {
   main > .source-content { display: none; width: 100%; }

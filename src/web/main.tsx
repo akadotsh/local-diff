@@ -705,7 +705,9 @@ function App() {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") root.dataset.focusSource = "escape";
-      else if (event.key === "Tab") root.dataset.focusSource = "keyboard";
+      else if (event.key === "Tab" || event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") {
+        root.dataset.focusSource = "keyboard";
+      }
     };
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);

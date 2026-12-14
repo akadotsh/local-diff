@@ -61,6 +61,6 @@ export async function materialIcons(paths: readonly string[]): Promise<FileTreeI
     byFileName,
     byFileExtension,
     remap: { "file-tree-icon-file": `material-${manifest.file}` },
-    spriteSheet: `<svg xmlns="http://www.w3.org/2000/svg">${symbols.join("")}</svg>`,
+    spriteSheet: `<svg xmlns="http://www.w3.org/2000/svg" data-icon-sprite aria-hidden="true" width="0" height="0">${symbols.join("")}</svg>`,
   };
 }
