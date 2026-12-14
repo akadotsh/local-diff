@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.7
+
+- Scroll faster through diffs and source files in the terminal while keeping small trackpad movements precise.
+- Reduce stuttering in large reviews by limiting offscreen animations, reusing the rendered diff list, and prefetching patches in the direction of travel.
+- Follow the system color theme by default and let the Explorer tree fill the available height.
+- Correct the shortcut labels for file search and hunk navigation.
+
 ## 0.1.6
 
 ### Review workflow
