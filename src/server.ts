@@ -11,6 +11,7 @@ import { Readable } from 'node:stream';
 import { watch } from 'chokidar';
 import { standaloneVersion } from './upgrade.js';
 import {
+  MAX_PATCH_BATCH_SIZE,
   formatShortstat,
   parseGitDiffStatZ,
   type DiffFileSummary,
@@ -73,32 +74,41 @@ function quoteGitPath(prefix: string, path: string) {
     : `${prefix}${path}`;
 }
 
-async function addedFilePatch(baseRoot: string, file: string) {
+async function readAddedFile(baseRoot: string, file: string) {
   const path = resolve(baseRoot, file);
-  if (!path.startsWith(baseRoot + sep)) return '';
+  if (!path.startsWith(baseRoot + sep)) return null;
   try {
     const filePath = await realpath(path);
-    if (!filePath.startsWith(baseRoot + sep)) return '';
+    if (!filePath.startsWith(baseRoot + sep)) return null;
     const info = await stat(filePath);
-    if (!info.isFile() || info.size > 1_000_000) return '';
+    if (!info.isFile() || info.size > 1_000_000) return null;
     const bytes = await readFile(filePath);
-    if (bytes.includes(0)) return '';
-    const aPath = quoteGitPath('a/', file);
-    const bPath = quoteGitPath('b/', file);
-    const fileMode = (info.mode & 0o111) ? '100755' : '100644';
-    if (bytes.length === 0) {
-      return `diff --git ${aPath} ${bPath}\nnew file mode ${fileMode}\nindex 0000000..e69de29\n`;
-    }
-    const text = bytes.toString('utf8');
-    const hasTrailingNewline = text.endsWith('\n');
-    const lines = (hasTrailingNewline ? text.slice(0, -1) : text).split('\n');
-    const hunkHeader = lines.length === 1 ? '@@ -0,0 +1 @@' : `@@ -0,0 +1,${lines.length} @@`;
-    const body = lines.map(line => `+${line}`).join('\n') + '\n' + (hasTrailingNewline ? '' : '\\ No newline at end of file\n');
-    return `diff --git ${aPath} ${bPath}\nnew file mode ${fileMode}\n--- /dev/null\n+++ ${bPath}\n${hunkHeader}\n${body}`;
+    if (bytes.includes(0)) return null;
+    return { bytes, mode: info.mode };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+}
+
+function formatAddedFilePatch(file: string, bytes: Buffer, mode: number) {
+  const aPath = quoteGitPath('a/', file);
+  const bPath = quoteGitPath('b/', file);
+  const fileMode = (mode & 0o111) ? '100755' : '100644';
+  if (bytes.length === 0) {
+    return `diff --git ${aPath} ${bPath}\nnew file mode ${fileMode}\nindex 0000000..e69de29\n`;
+  }
+  const text = bytes.toString('utf8');
+  const hasTrailingNewline = text.endsWith('\n');
+  const lines = (hasTrailingNewline ? text.slice(0, -1) : text).split('\n');
+  const hunkHeader = lines.length === 1 ? '@@ -0,0 +1 @@' : `@@ -0,0 +1,${lines.length} @@`;
+  const body = lines.map(line => `+${line}`).join('\n') + '\n' + (hasTrailingNewline ? '' : '\\ No newline at end of file\n');
+  return `diff --git ${aPath} ${bPath}\nnew file mode ${fileMode}\n--- /dev/null\n+++ ${bPath}\n${hunkHeader}\n${body}`;
+}
+
+async function addedFilePatch(baseRoot: string, file: string) {
+  const data = await readAddedFile(baseRoot, file);
+  return data ? formatAddedFilePatch(file, data.bytes, data.mode) : '';
 }
 
 async function addedFilesPatches(baseRoot: string, files: string[]) {
@@ -138,52 +148,46 @@ async function addedFileSummary(
   baseRoot: string,
   file: string,
   isUntracked: boolean,
+  index: number,
 ): Promise<DiffFileSummary | null> {
   const cleanFile = file.endsWith('/') ? file.slice(0, -1) : file;
   if (!cleanFile) return null;
-  const path = resolve(baseRoot, cleanFile);
-  if (!path.startsWith(baseRoot + sep)) return null;
-  try {
-    const filePath = await realpath(path);
-    if (!filePath.startsWith(baseRoot + sep)) return null;
-    const info = await stat(filePath);
-    if (!info.isFile() || info.size > 1_000_000) return null;
-    const bytes = await readFile(filePath);
-    if (bytes.includes(0)) return null;
-    const blobSha = gitBlobSha(bytes);
-    let lineCount = 0;
-    if (bytes.length > 0) {
-      for (let i = 0; i < bytes.length; i++) {
-        if (bytes[i] === 10 /* \n */) lineCount++;
-      }
-      if (bytes[bytes.length - 1] !== 10) lineCount++;
+  const data = await readAddedFile(baseRoot, cleanFile);
+  if (!data) return null;
+  const { bytes, mode } = data;
+  const blobSha = gitBlobSha(bytes);
+  let lineCount = 0;
+  if (bytes.length > 0) {
+    for (let i = 0; i < bytes.length; i++) {
+      if (bytes[i] === 10 /* \n */) lineCount++;
     }
-    const headerEstimate = 96 + cleanFile.length * 2;
-    return {
-      name: cleanFile,
-      added: lineCount,
-      deleted: 0,
-      ...(isUntracked ? { untracked: true as const } : {}),
-      patchBytes: headerEstimate + bytes.length + lineCount,
-      newSha: blobSha,
-      signature: `added:${blobSha}`,
-    };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
+    if (bytes[bytes.length - 1] !== 10) lineCount++;
   }
+  const headerEstimate = 96 + cleanFile.length * 2;
+  return {
+    name: cleanFile,
+    added: lineCount,
+    deleted: 0,
+    ...(isUntracked ? { untracked: true as const } : {}),
+    patchBytes: headerEstimate + bytes.length + lineCount,
+    // Bound eager work during refresh while reusing bytes already read for the summary.
+    ...(index < 32 && bytes.length <= 4096 ? { patch: formatAddedFilePatch(cleanFile, bytes, mode) } : {}),
+    newSha: blobSha,
+    signature: `added:${blobSha}`,
+  };
 }
 
 async function addedFilesSummaries(
   baseRoot: string,
   files: string[],
   isUntracked: boolean,
+  offset = 0,
 ): Promise<DiffFileSummary[]> {
   const out: DiffFileSummary[] = [];
   const batchSize = 16;
   for (let i = 0; i < files.length; i += batchSize) {
     const batch = await Promise.all(
-      files.slice(i, i + batchSize).map(file => addedFileSummary(baseRoot, file, isUntracked)),
+      files.slice(i, i + batchSize).map((file, j) => addedFileSummary(baseRoot, file, isUntracked, offset + i + j)),
     );
     for (const item of batch) {
       if (item) out.push(item);
@@ -305,7 +309,7 @@ export async function getDiffSummary(
 
   const untrackedSummaries = mode === 'staged'
     ? []
-    : await addedFilesSummaries(baseRoot, untracked, true);
+    : await addedFilesSummaries(baseRoot, untracked, true, trackedFiles.length);
 
   const files = [...trackedFiles, ...untrackedSummaries];
   let added = 0;
@@ -336,6 +340,15 @@ function selectSingleFilePatch(rawPatch: string, expectedPath: string): string {
   return chunks.find(chunk => patchFileName(chunk) === expectedPath) ?? chunks[0];
 }
 
+function trackedPatch(root: string, mode: string, paths: string[], ignoreWhitespace: boolean, detectRenames: boolean) {
+  const target = mode === 'all' ? ['HEAD'] : mode === 'staged' ? ['--cached'] : [];
+  return gitAsync(root, [
+    '--literal-pathspecs', 'diff', ...target, '--no-ext-diff', '--binary',
+    detectRenames ? '--find-renames' : '--no-renames',
+    ...(ignoreWhitespace ? ['-w'] : []), '--', ...paths,
+  ]);
+}
+
 export async function getFilePatch(
   root: string,
   mode = 'all',
@@ -347,58 +360,22 @@ export async function getFilePatch(
     throw new Error('Expected a repository-relative file path');
   }
   const baseRoot = await realpath(root);
-  const diffFlags = ['--no-ext-diff', '--binary', '--find-renames', ...(options.ignoreWhitespace ? ['-w'] : [])];
-  const pathSpecs = options.oldPath && options.oldPath !== path ? [options.oldPath, path] : [path];
-
-  if (mode === 'staged') {
-    const head = await execCommand('git', ['rev-parse', '--verify', 'HEAD'], baseRoot, { ...process.env, GIT_OPTIONAL_LOCKS: '0' });
-    if (head.error) throw head.error;
-    const args = head.status === 0
-      ? ['--literal-pathspecs', 'diff', '--cached', ...diffFlags, '--', ...pathSpecs]
-      : ['--literal-pathspecs', 'diff-index', '--cached', '-p', ...diffFlags, EMPTY_GIT_TREE_SHA, '--', ...pathSpecs];
-    const raw = await gitAsync(baseRoot, args);
-    return selectSingleFilePatch(raw, path);
+  const paths = options.oldPath && options.oldPath !== path ? [options.oldPath, path] : [path];
+  let unborn = false;
+  try {
+    const raw = await trackedPatch(baseRoot, mode, paths, Boolean(options.ignoreWhitespace), true);
+    if (raw || mode === 'staged') return selectSingleFilePatch(raw, path);
+  } catch (error) {
+    if (mode !== 'all') throw error;
+    const head = await execCommand('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], baseRoot, { ...process.env, GIT_OPTIONAL_LOCKS: '0' });
+    if (head.error || head.status !== 1) throw error;
+    unborn = true;
   }
-
-  if (mode === 'working') {
-    const tracked = selectSingleFilePatch(
-      await gitAsync(baseRoot, ['--literal-pathspecs', 'diff', ...diffFlags, '--', ...pathSpecs]),
-      path,
-    );
-    if (tracked) return tracked;
-    const untrackedMatch = (await gitAsync(baseRoot, ['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', path]))
-      .split('\0')
-      .filter(Boolean);
-    if (untrackedMatch.includes(path)) {
-      return addedFilePatch(baseRoot, path);
-    }
-    return '';
-  }
-
-  const head = await execCommand('git', ['rev-parse', '--verify', 'HEAD'], baseRoot, { ...process.env, GIT_OPTIONAL_LOCKS: '0' });
-  if (head.error) throw head.error;
-  if (head.status === 0) {
-    const tracked = selectSingleFilePatch(
-      await gitAsync(baseRoot, ['--literal-pathspecs', 'diff', 'HEAD', ...diffFlags, '--', ...pathSpecs]),
-      path,
-    );
-    if (tracked) return tracked;
-    const untrackedMatch = (await gitAsync(baseRoot, ['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', path]))
-      .split('\0')
-      .filter(Boolean);
-    if (untrackedMatch.includes(path)) {
-      return addedFilePatch(baseRoot, path);
-    }
-    return '';
-  }
-
-  const listed = (await gitAsync(baseRoot, ['--literal-pathspecs', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', path]))
-    .split('\0')
-    .filter(Boolean);
-  if (listed.includes(path)) {
-    return addedFilePatch(baseRoot, path);
-  }
-  return '';
+  const listed = await gitAsync(baseRoot, [
+    '--literal-pathspecs', 'ls-files', ...(unborn ? ['--cached'] : []),
+    '--others', '--exclude-standard', '-z', '--', path,
+  ]);
+  return listed.split('\0').includes(path) ? addedFilePatch(baseRoot, path) : '';
 }
 
 export async function getSnapshot(root: string, mode = 'all', options: { ignoreWhitespace?: boolean } = {}) {
@@ -797,6 +774,27 @@ export function createApp(
         return Response.json(
           await getDiffSummary(canonicalRoot, url.searchParams.get('mode') || 'all', { ignoreWhitespace }),
         );
+      } catch (error) {
+        return Response.json({ error: String(error) }, { status: 400 });
+      }
+    }
+    if (url.pathname === '/api/diff-patches' && req.method === 'POST') {
+      if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
+      try {
+        const { mode, paths, ignoreWhitespace } = await req.json();
+        if (!['all', 'working', 'staged'].includes(mode) || !Array.isArray(paths)
+          || !paths.length || paths.length > MAX_PATCH_BATCH_SIZE || paths.some(path => typeof path !== 'string' || !isSafeRepoPath(path))) {
+          return Response.json({ error: 'Invalid patch request' }, { status: 400 });
+        }
+        // Renames use the single-file route with both paths. Never pair unrelated additions and deletions.
+        const raw = await trackedPatch(canonicalRoot, mode, paths, ignoreWhitespace === true, false);
+        const patches = new Map<string, string | null>();
+        for (const chunk of raw.split(/(?=^diff )/m)) {
+          if (!chunk.startsWith('diff --git ')) continue;
+          const name = patchFileName(chunk);
+          if (name !== 'unknown') patches.set(name, patches.has(name) ? null : chunk);
+        }
+        return Response.json(paths.map(path => patches.get(path) ?? null));
       } catch (error) {
         return Response.json({ error: String(error) }, { status: 400 });
       }

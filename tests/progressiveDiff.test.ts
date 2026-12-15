@@ -110,6 +110,7 @@ describe('Two-phase progressive Git diff loading', () => {
     assert.match(globPatch, /\+after/);
 
     const untrackedPatch = await getFilePatch(root, 'all', 'untracked.ts');
+    assert.equal(untrackedEntry.patch, untrackedPatch);
     assert.match(untrackedPatch, /new file mode/);
     assert.match(untrackedPatch, /\+export const fresh = true;/);
 
@@ -131,6 +132,67 @@ describe('Two-phase progressive Git diff loading', () => {
     assert.equal((await app(new Request('http://localhost/api/diff-summary'))).status, 403);
     assert.equal((await app(new Request('http://localhost/api/diff-patch?path=alpha.ts'))).status, 403);
     assert.equal((await app(new Request('http://localhost/api/diff-patch?path=../secret', { headers: authHeaders }))).status, 400);
+  });
+
+  test('reuses small added patches on demand and limits eager formatting to the first 32 entries', async () => {
+    await writeFile(join(root, 'a.txt'), 'x'.repeat(4097));
+    await Promise.all(Array.from({ length: 32 }, (_, i) => writeFile(join(root, `b${i}.txt`), 'small')));
+    const { files } = normalizeDiffPayload(await getDiffSummary(root));
+    assert.equal(files[0].patch, undefined);
+    assert.equal(files[32].patch, undefined);
+    const coordinator = createPatchLoadCoordinator(async () => assert.fail('unexpected patch fetch'));
+    const file = files[1];
+    const patch = await coordinator.request({
+      key: file.name, mode: 'all', ignoreWhitespace: false, path: file.name,
+      signature: file.signature, patch: file.patch,
+    });
+    assert.equal(patch, await getFilePatch(root, 'all', file.name));
+  });
+
+  test('matches individual patches in request order across modes and validates the whole batch', async () => {
+    const app = createApp(root, 'test-token');
+    const paths = ['alpha.ts', '[glob]*.ts', 'odd\nname.ts', 'missing'];
+    const batch = (mode: string, paths: string[], headers = authHeaders) => app(new Request('http://localhost/api/diff-patches', {
+      method: 'POST', headers, body: JSON.stringify({ mode, paths, ignoreWhitespace: true }),
+    }));
+    for (const path of paths.slice(0, 3)) await writeFile(join(root, path), 'staged value\n');
+    runGit(root, 'add', '.');
+    for (const path of paths.slice(0, 3)) await writeFile(join(root, path), 'working value\n');
+    for (const mode of ['all', 'working', 'staged']) {
+      const expected = await Promise.all(paths.map(path => getFilePatch(root, mode, path, { ignoreWhitespace: true })));
+      assert.deepEqual(await (await batch(mode, paths)).json(), expected.map(patch => patch || null));
+    }
+    assert.equal((await batch('all', paths, { 'x-review-token': 'wrong' })).status, 403);
+    for (const invalid of [[], ['alpha.ts', '../secret'], Array(33).fill('alpha.ts')]) {
+      assert.equal((await batch('all', invalid)).status, 400);
+    }
+    assert.equal((await batch('invalid', paths)).status, 400);
+  });
+
+  test('loads staged and working contents separately before the first commit', async () => {
+    runGit(root, 'checkout', '--orphan', 'unborn');
+    await writeFile(join(root, 'alpha.ts'), 'unstaged\n');
+    assert.match(await getFilePatch(root, 'staged', 'alpha.ts'), /\+export const a/);
+    assert.match(await getFilePatch(root, 'all', 'alpha.ts'), /\+unstaged/);
+  });
+
+  test('batches background requests, prioritizes selections and retries only missing patches', async () => {
+    const calls: string[][] = [];
+    const coordinator = createPatchLoadCoordinator(async req => {
+      calls.push([req.path]);
+      return req.path;
+    }, 1, async requests => {
+      calls.push(requests.map(req => req.path));
+      return ['a', null];
+    });
+    const request = (path: string) => ({ key: path, mode: 'all', ignoreWhitespace: false, path, signature: path });
+    const pending = ['a', 'b', 'c'].map(path => coordinator.request(request(path)));
+    assert.equal(coordinator.request(request('c'), 'high'), pending[2]);
+    assert.deepEqual(await Promise.all(pending), ['a', 'b', 'c']);
+    assert.deepEqual(calls, [['c'], ['a', 'b'], ['b']]);
+    const cancelled = coordinator.request(request('d'));
+    coordinator.reset();
+    await assert.rejects(cancelled, { name: 'AbortError' });
   });
 
   test('deduplicates lazy patch requests and promotes selected files ahead of background scroll prefetches', async () => {

@@ -1,5 +1,7 @@
 import { isValidGitBlobSha } from './cacheKey.js';
 
+export const MAX_PATCH_BATCH_SIZE = 32;
+
 export type DiffFileSummary = {
   name: string;
   oldPath?: string;
@@ -8,6 +10,7 @@ export type DiffFileSummary = {
   binary?: true;
   untracked?: true;
   patchBytes?: number;
+  patch?: string;
   oldSha?: string;
   newSha?: string;
   signature: string;

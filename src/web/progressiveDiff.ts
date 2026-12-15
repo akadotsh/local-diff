@@ -1,6 +1,6 @@
 import { utf8ByteLength } from "../shared/autoCollapse.js";
 import { contentHash, extractPatchIndexShas } from "../shared/cacheKey.js";
-import type { DiffFileSummary } from "../shared/diffSummary.js";
+import { MAX_PATCH_BATCH_SIZE, type DiffFileSummary } from "../shared/diffSummary.js";
 import { patchFileName, patchLineTotals } from "../shared/review.js";
 
 export type NormalizedDiffView = {
@@ -33,7 +33,7 @@ export function normalizeDiffPayload(data: unknown): NormalizedDiffView {
         deleted += file.deleted;
       }
     }
-    return { files, fileNames, inlinePatches: {}, totals: { added, deleted } };
+    return { files, fileNames, inlinePatches: Object.create(null), totals: { added, deleted } };
   }
 
   const patch = typeof record.patch === "string" ? record.patch : "";
@@ -76,11 +76,13 @@ export type PatchFetchRequest = {
   path: string;
   oldPath?: string;
   signature: string;
+  patch?: string;
+  untracked?: boolean;
 };
 
 type QueuedTask = {
   request: PatchFetchRequest;
-  promise: Promise<string>;
+  batchable: boolean;
   resolve: (patch: string) => void;
   reject: (error: unknown) => void;
 };
@@ -88,44 +90,64 @@ type QueuedTask = {
 export function createPatchLoadCoordinator(
   fetcher: (request: PatchFetchRequest, signal: AbortSignal) => Promise<string>,
   maxConcurrency = 4,
+  fetchBatch?: (requests: PatchFetchRequest[], signal: AbortSignal) => Promise<(string | null)[]>,
 ) {
   let controller = new AbortController();
   let activeCount = 0;
   const queued: QueuedTask[] = [];
   const inFlight = new Map<string, Promise<string>>();
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
   const pump = () => {
     while (activeCount < maxConcurrency && queued.length > 0) {
-      const next = queued.shift()!;
-      const signal = controller.signal;
-      if (signal.aborted) {
-        inFlight.delete(next.request.key);
-        next.reject(new DOMException("Aborted", "AbortError"));
-        continue;
+      const first = queued.shift()!;
+      const tasks = [first];
+      const { mode, ignoreWhitespace } = first.request;
+      while (first.batchable && tasks.length < MAX_PATCH_BATCH_SIZE && queued[0]?.batchable
+        && queued[0].request.mode === mode && queued[0].request.ignoreWhitespace === ignoreWhitespace) {
+        tasks.push(queued.shift()!);
       }
+      const signal = controller.signal;
       activeCount++;
-      fetcher(next.request, signal)
-        .then(
-          result => next.resolve(result),
-          error => next.reject(error),
-        )
-        .finally(() => {
-          inFlight.delete(next.request.key);
-          activeCount = Math.max(0, activeCount - 1);
-          pump();
-        });
+      const result = fetchBatch && tasks.length > 1
+        ? fetchBatch(tasks.map(task => task.request), signal).catch(() => [])
+        : fetcher(first.request, signal).then(patch => [patch]);
+      result.then(patches => {
+        for (const [index, task] of tasks.entries()) {
+          const patch = patches?.[index];
+          if (signal.aborted) task.reject(new DOMException("Aborted", "AbortError"));
+          else if (typeof patch === "string") task.resolve(patch);
+          else {
+            // Retry missing patches or an unsupported batch endpoint under the same concurrency limit.
+            task.batchable = false;
+            queued.push(task);
+            continue;
+          }
+          if (!signal.aborted) inFlight.delete(task.request.key);
+        }
+      }, error => {
+        if (!signal.aborted) inFlight.delete(first.request.key);
+        first.reject(error);
+      }).finally(() => {
+        activeCount--;
+        pump();
+      });
     }
   };
 
   return {
     request(request: PatchFetchRequest, priority: PatchFetchPriority = "normal"): Promise<string> {
+      if (request.patch !== undefined) return Promise.resolve(request.patch);
       const existing = inFlight.get(request.key);
       if (existing) {
         if (priority === "high") {
           const queuedIdx = queued.findIndex(item => item.request.key === request.key);
           if (queuedIdx >= 0) {
             const [item] = queued.splice(queuedIdx, 1);
+            item.batchable = false;
             queued.unshift(item);
+            pump();
           }
         }
         return existing;
@@ -139,7 +161,7 @@ export function createPatchLoadCoordinator(
       });
       const task: QueuedTask = {
         request,
-        promise,
+        batchable: Boolean(fetchBatch && priority === "normal" && !request.oldPath && !request.untracked),
         resolve: resolveTask,
         reject: rejectTask,
       };
@@ -147,10 +169,16 @@ export function createPatchLoadCoordinator(
       // During a fast drag the latest destination supersedes earlier viewport requests.
       if (priority === "high") queued.unshift(task);
       else queued.push(task);
-      pump();
+      if (!task.batchable) pump();
+      else timer ??= setTimeout(() => {
+        timer = undefined;
+        pump();
+      }, 0);
       return promise;
     },
     reset() {
+      clearTimeout(timer);
+      timer = undefined;
       controller.abort();
       controller = new AbortController();
       while (queued.length > 0) {

@@ -331,7 +331,7 @@ const FileDiffArticle = memo(function FileDiffArticle({
           }
         }
       },
-      { root, rootMargin: `${DIFF_VIRTUALIZER_CONFIG.overscrollSize}px 0px` },
+      { root, rootMargin: `${DIFF_VIRTUALIZER_CONFIG.overscrollSize * 3}px 0px` },
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -780,7 +780,16 @@ function App() {
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.error || `Could not load diff for ${req.path}`);
       return typeof payload?.patch === "string" ? payload.patch : "";
-    }, 4);
+    }, 4, async (requests, signal) => {
+      const { mode, ignoreWhitespace } = requests[0];
+      const response = await fetch("/api/diff-patches", {
+        method: "POST",
+        headers: { ...authHeaders, "content-type": "application/json" },
+        body: JSON.stringify({ mode, ignoreWhitespace, paths: requests.map(req => req.path) }),
+        signal,
+      });
+      return response.ok ? response.json() : [];
+    });
   }
   useEffect(() => {
     patchCoordinatorRef.current?.reset();
@@ -903,10 +912,10 @@ function App() {
   };
   const schedulePatches = useCallback(function schedule() {
     const pending = deferredPatchesRef.current;
-    if (scrollingRef.current || patchFrame.current !== undefined || !pending.size) return;
+    if (patchFrame.current !== undefined || !pending.size) return;
     patchFrame.current = requestAnimationFrame(() => {
       patchFrame.current = undefined;
-      if (scrollingRef.current || !pending.size) return;
+      if (!pending.size) return;
       const batch: [string, { signature: string; patch: string }][] = [];
       for (const [name, entry] of pending) {
         pending.delete(name);
@@ -917,7 +926,7 @@ function App() {
       }
       if (!batch.length) return;
       const scroller = layoutRef.current?.querySelector<HTMLElement>(".diff-content .code-scroll");
-      if (scroller?.clientHeight) {
+      if (!scrollingRef.current && scroller?.clientHeight) {
         const element = activeArticle(scroller.getElementsByTagName("article"), scroller.getBoundingClientRect().top + 40);
         if (element) patchAnchor.current = { element, top: element.getBoundingClientRect().top, scroller, scrollTop: scroller.scrollTop };
       }
@@ -960,6 +969,8 @@ function App() {
       mode: ctx.mode,
       ignoreWhitespace: ctx.ignoreWhitespace,
       path: summary.name,
+      patch: summary.patch,
+      untracked: summary.untracked,
       oldPath: summary.oldPath,
       signature: summary.signature,
     }, priority).then(
@@ -1320,8 +1331,7 @@ function App() {
     viewed, expandedFiles, effectiveTheme, activePalette, resolvedDiffStyle, wrapLines, diffMetrics,
     diffStyle, selection, draft, unviewFile, expandCollapsedFile, requestFilePatch, choose, clearSelection, copy, setStatus,
   ]);
-  const prefetchedFile = useRef<string | undefined>(undefined);
-  const handleActiveScrollFrame = useCallback((scroller: HTMLElement, delta: number) => {
+  const handleActiveScrollFrame = useCallback((scroller: HTMLElement) => {
     if (suppressScrollActiveRef.current) return;
     const articles = scroller.getElementsByTagName("article");
     const bounds = scroller.getBoundingClientRect();
@@ -1331,23 +1341,10 @@ function App() {
       activeFileRef.current = name;
       React.startTransition(() => setActiveFile(name));
     }
-    // Look eight frames ahead only beyond the observer's existing prefetch margin.
-    const lead = Math.min(Math.abs(delta) * 8, bounds.height * 2);
-    if (lead <= DIFF_VIRTUALIZER_CONFIG.overscrollSize) return;
-    const ahead = activeArticle(articles, delta > 0 ? bounds.bottom + lead : bounds.top - lead);
-    const next = ahead?.dataset.file;
-    if (next && next !== name && next !== prefetchedFile.current) {
-      prefetchedFile.current = next;
-      requestVisibleFilePatch(next, "normal");
-    }
-  }, [requestVisibleFilePatch]);
+  }, []);
   const handleScrollingChange = useCallback((moving: boolean) => {
     scrollingRef.current = moving;
-    if (!moving) {
-      prefetchedFile.current = undefined;
-      schedulePatches();
-    }
-  }, [schedulePatches]);
+  }, []);
   const showDiffMobile = useCallback(() => setMobileView("diff"), []);
   return (
     <>
