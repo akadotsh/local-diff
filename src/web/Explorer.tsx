@@ -23,6 +23,17 @@ function pathsEqual(a: readonly string[] | undefined, b: readonly string[]): boo
   return true;
 }
 const NO_LINE_ANNOTATIONS: LineAnnotation[] = [];
+function FileTabIcon({ path }: { path: string }) {
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    let cancelled = false;
+    void import("./materialIcons").then(({ materialFileIcon }) => materialFileIcon(path))
+      .then(url => { if (!cancelled) setSrc(url); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [path]);
+  return <span className="explorer-tab-icon" aria-hidden="true">{src && <img src={src} alt="" />}</span>;
+}
 const editorBackground = (theme: "dark" | "light", palette: ThemePalette) =>
   theme === "light" ? palette.lightDiffBg : palette.darkDiffBg;
 const fileOptions = (theme: "dark" | "light", palette: ThemePalette, onPostRender: (node: HTMLElement) => void) => ({
@@ -277,7 +288,7 @@ export const Explorer = forwardRef<ExplorerHandle, {
         } as React.CSSProperties}
       />
     </div>, sidebar)}
-    <section className={`source-content ${stylex.props(styles.sourceContent).className}`} style={{ background: editorBackground(theme, palette) }} aria-label="File preview" hidden={!active}>
+    <section className={`source-content ${stylex.props(styles.sourceContent).className}`} style={{ background: editorBackground(theme, palette), "--diffs-surface": editorBackground(theme, palette) } as React.CSSProperties} aria-label="File preview" hidden={!active}>
       {tabs.length > 0 && <nav className={`explorer-tabs ${stylex.props(styles.explorerTabs).className}`} aria-label="Open files"
         onWheel={event => {
           const strip = event.currentTarget;
@@ -299,12 +310,11 @@ export const Explorer = forwardRef<ExplorerHandle, {
               ref={isActive ? activeTabRef : undefined}
               title={path}
               onClick={() => openFile(path)}
-            >{name}</button>
+            ><FileTabIcon path={path} /><span className="explorer-tab-name">{name}</span></button>
             <button
               type="button"
               className={`explorer-tab-close ${stylex.props(styles.explorerTabClose).className}`}
               aria-label={`Close ${name}`}
-              style={isActive ? { opacity: 1 } : undefined}
               title={`Close ${name}`}
               onClick={() => closeFile(path)}
             ><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
@@ -318,7 +328,7 @@ export const Explorer = forwardRef<ExplorerHandle, {
         : previewError ? <div className={`empty-state ${stylex.props(styles.emptyState).className}`} role="alert"><h1>Could not preview file</h1><p>{previewError}</p></div>
         : !displayed ? <div className="file-loading" key={selected}><LoadingStatus label={`Loading ${selected}`} /></div>
         : markdown && markdownPreview ? <><div className={`markdown-preview-toolbar ${stylex.props(styles.markdownPreviewToolbar).className}`}><span>{selected}</span><button onClick={() => setMarkdownPreview(false)}>Source</button></div><article className={`markdown-preview ${stylex.props(styles.markdownPreview).className}`} dangerouslySetInnerHTML={{ __html: sanitizedMarkdown }} /></>
-        : <><div className={`source-toolbar ${stylex.props(styles.sourceToolbar).className}`}>{markdown && <button onClick={() => setMarkdownPreview(true)}>Preview</button>}</div><File file={displayed} options={fileViewerOptions} selectedLines={selectedLines} lineAnnotations={annotations} renderAnnotation={renderAnnotation} />{!displayed.contents && <p className="source-empty">This file is empty.</p>}</>}
+        : <>{markdown && <div className={`source-toolbar ${stylex.props(styles.sourceToolbar).className}`}><button onClick={() => setMarkdownPreview(true)}>Preview</button></div>}<File file={displayed} options={fileViewerOptions} selectedLines={selectedLines} lineAnnotations={annotations} renderAnnotation={renderAnnotation} />{!displayed.contents && <p className="source-empty">This file is empty.</p>}</>}
 
       </Virtualizer>
       <div ref={horizontalScroll} className="source-horizontal-scroll" aria-label="Scroll file horizontally" tabIndex={0}

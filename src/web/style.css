@@ -377,16 +377,25 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .source-horizontal-scroll { flex-shrink: 0; overflow-x: scroll; overflow-y: hidden; scrollbar-color: var(--muted) transparent; }
 .source-horizontal-scroll::-webkit-scrollbar { height: 10px; }
 .source-horizontal-scroll::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 4px; }
-.explorer-tabs .explorer-tab { border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); }
-.explorer-tabs .explorer-tab.is-active { border-color: var(--border); background: var(--surface); color: var(--text); }
-.explorer-tabs .explorer-tab:hover:not(.is-active) { background: var(--hover); }
+.explorer-tabs .explorer-tab { align-items: center; border: 0; border-inline: 1px solid var(--border); border-radius: 0; background: var(--surface); color: var(--text-secondary); }
+.explorer-tabs .explorer-tab.is-active { border-color: color-mix(in srgb, var(--text) 28%, var(--surface)); background: color-mix(in srgb, var(--text) 10%, var(--surface)); color: var(--text); }
+.explorer-tabs .explorer-tab:hover:not(.is-active) { border-color: color-mix(in srgb, var(--text) 20%, var(--surface)); background: color-mix(in srgb, var(--text) 5%, var(--surface)); }
 .explorer-tabs .explorer-tab-select { min-height: 26px; padding: 0 4px 0 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .explorer-tabs .explorer-tab-close { width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .explorer-tabs .explorer-tab > button { color: inherit; background: transparent; transform: none; transition: none; }
 .explorer-tabs .explorer-tab > button:hover:not(:disabled),
 .explorer-tabs .explorer-tab > button:active:not(:disabled) { color: inherit; background: transparent; transform: none; }
-.explorer-tab:hover .explorer-tab-close, .explorer-tab:focus-within .explorer-tab-close { opacity: 1; }
+.explorer-tabs .explorer-tab-close { opacity: 0; }
+.explorer-tabs .explorer-tab.is-active .explorer-tab-close, .explorer-tabs .explorer-tab:hover .explorer-tab-close, .explorer-tabs .explorer-tab:focus-within .explorer-tab-close { opacity: 1; }
+.explorer-tabs .explorer-tab > .explorer-tab-close:hover { border-radius: 4px; background: color-mix(in srgb, var(--text) 12%, transparent); }
+@media (hover: none) {
+  .explorer-tabs .explorer-tab-close { opacity: 1; }
+}
 .explorer-tab-close svg { width: 14px; height: 14px; }
+.explorer-tabs .explorer-tab-select { display: flex; align-items: center; gap: 6px; }
+.explorer-tab-icon { display: flex; flex: none; width: 16px; height: 16px; }
+.explorer-tab-icon img { width: 16px; height: 16px; }
+.explorer-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-identity svg { width: 21px; height: 21px; color: var(--text-secondary); }
 .app-identity b { font-size: 11px; font-weight: 500; letter-spacing: -.1px; color: var(--muted); }
 .repository-branch svg { width: 14px; height: 14px; flex: none; }

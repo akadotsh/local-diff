@@ -11,14 +11,38 @@ const extensions: Record<string, string> = manifest.fileExtensions;
 const definitions: Record<string, { iconPath: string }> = manifest.iconDefinitions;
 
 const symbolCache = new Map<string, Promise<string>>();
+const imageCache = new Map<string, Promise<string>>();
+
+function loadImage(name: string): Promise<string> {
+  const cached = imageCache.get(name);
+  if (cached) return cached;
+  const file = definitions[name].iconPath.split("/").at(-1);
+  const pending = sources[`/node_modules/material-icon-theme/icons/${file}`]().then(
+    svg => `data:image/svg+xml,${encodeURIComponent(svg)}`,
+  );
+  imageCache.set(name, pending);
+  pending.catch(() => { if (imageCache.get(name) === pending) imageCache.delete(name); });
+  return pending;
+}
+
+export function materialFileIcon(path: string): Promise<string> {
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  if (fileNames[name]) return loadImage(fileNames[name]);
+  let dot = name.indexOf(".");
+  while (dot >= 0) {
+    const icon = extensions[name.slice(dot + 1)];
+    if (icon) return loadImage(icon);
+    dot = name.indexOf(".", dot + 1);
+  }
+  return loadImage(manifest.file);
+}
 
 function loadSymbol(name: string): Promise<string> {
   const cached = symbolCache.get(name);
   if (cached) return cached;
-  const file = definitions[name].iconPath.split("/").at(-1);
-  const pending = sources[`/node_modules/material-icon-theme/icons/${file}`]().then(
+  const pending = loadImage(name).then(
     // Image context preserves each upstream SVG's viewBox and isolates internal IDs.
-    svg => `<symbol id="material-${name}" viewBox="0 0 16 16"><image width="16" height="16" href="data:image/svg+xml,${encodeURIComponent(svg)}" /></symbol>`,
+    url => `<symbol id="material-${name}" viewBox="0 0 16 16"><image width="16" height="16" href="${url}" /></symbol>`,
   );
   symbolCache.set(name, pending);
   pending.catch(() => {
