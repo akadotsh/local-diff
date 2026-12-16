@@ -1,11 +1,11 @@
 ---
 name: local-diff
-description: Open Local Diff so the person can review local Git changes in a graphical viewer from any shell or coding agent. Use when asked to show changes in Local Diff or open Local Diff for review.
+description: Open Local Diff so the person can review local Git changes in a graphical viewer from any shell or coding agent. Use when asked to review local changes, inspect a diff before committing or pushing, show what changed, or open Local Diff for review.
 ---
 
 # Local Diff
 
-Open Local Diff in the repository. Prefer the terminal viewer when the person is using Rex; use the browser outside Rex. The person can select code and use **Copy for agent** to paste their question and context back into the conversation.
+Open Local Diff in the repository whenever the person wants to review local Git changes visually — including before committing or pushing. Prefer the terminal viewer when the person is using Rex; use the browser outside Rex. The person can select code, queue review comments, and use **Copy for agent** (or **Ask Agent** in Rex) to send feedback back into the conversation.
 
 For an explicitly headless request or a remote machine without a local viewer, run `local-diff --no-open` to print the URL. On a remote machine the person must forward the printed port to their computer before opening it locally. The server listens only on loopback; do not expose it publicly. A shared background shell alone is not a reason to choose `--no-open`.
 
@@ -29,4 +29,4 @@ If multiple Rex sessions exist and the CLI cannot identify its pane, report its 
 
 Use `--cwd <repository-path>` if your shell is elsewhere, and `--split below` for a top/bottom layout (default: right).
 
-After opening the viewer, report that it is ready. Do not poll or scrape the viewer while waiting for feedback. Questions the person sends back are normal conversation messages; opening the viewer does not itself approve changes or authorize further work.
+After opening the viewer, report that it is ready and stop before committing or pushing until the person confirms. Do not poll or scrape the viewer while waiting for feedback. Questions or review comments the person sends back are normal conversation messages; opening the viewer does not itself approve changes or authorize further work.
