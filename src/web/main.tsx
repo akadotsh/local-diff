@@ -604,10 +604,10 @@ function App() {
   const [repoRevision, setRepoRevision] = useState(0);
   const [status, setStatusText] = useState("");
   const statusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const setStatus = useCallback((message: string) => {
+  const setStatus = useCallback((message: string, autoDismiss = message === "Copied to clipboard.") => {
     clearTimeout(statusTimer.current);
     setStatusText(message);
-    if (message === "Copied to clipboard.") {
+    if (autoDismiss) {
       statusTimer.current = setTimeout(() => setStatusText(""), 1800);
     }
   }, []);
@@ -857,7 +857,7 @@ function App() {
         });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error || "Could not update staging.");
-        setStatus(`${action === "stage" ? "Staged" : "Unstaged"} ${path}.`);
+        setStatus(`${action === "stage" ? "Staged" : "Unstaged"} ${path}.`, true);
         setSelection(undefined);
         await loadRef.current();
         setRepoRevision(value => value + 1);
@@ -1444,7 +1444,7 @@ function App() {
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="M9 4v16" />
+                <path d={sidebarSide === "right" ? "M15 4v16" : "M9 4v16"} />
               </svg>
             </button>
             <nav className={`sidebar-modes ${stylex.props(styles.sidebarModes).className}`} aria-label="Sidebar view">
@@ -1503,7 +1503,7 @@ function App() {
             </div>
           </div>
         </aside>
-        <SidebarResize />
+        <SidebarResize side={sidebarSide} />
         <section
           hidden={sidebarMode !== "changes"}
           className={`diff-content ${stylex.props(styles.diffContent).className}`}

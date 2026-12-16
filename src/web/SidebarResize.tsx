@@ -2,7 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import { styles } from "./styles";
 import React, { useLayoutEffect, useRef, useState } from "react";
 
-export function SidebarResize() {
+export function SidebarResize({ side = "left" }: { side?: "left" | "right" } = {}) {
   const handle = useRef<HTMLDivElement>(null);
   const pointer = useRef<number | undefined>(undefined);
   const [dragging, setDragging] = useState(false);
@@ -21,9 +21,10 @@ export function SidebarResize() {
     setWidth(next);
     if (save) localStorage.setItem("rex-review-sidebar-width", String(next));
   }
+  const isRight = side === "right";
   return <div
     ref={handle}
-    className={`sidebar-resize ${stylex.props(styles.sidebarResize).className}`}
+    className={`sidebar-resize ${stylex.props(styles.sidebarResize, isRight && styles.sidebarResizeRight).className}`}
     role="separator"
     aria-label="Resize sidebar"
     aria-orientation="vertical"
@@ -44,7 +45,7 @@ export function SidebarResize() {
       if (pointer.current !== event.pointerId) return;
       const layout = event.currentTarget.parentElement!;
       const bounds = layout.getBoundingClientRect();
-      resize(layout.classList.contains("sidebar-right") ? bounds.right - event.clientX : event.clientX - bounds.left);
+      resize((isRight || layout.classList.contains("sidebar-right")) ? bounds.right - event.clientX : event.clientX - bounds.left);
     }}
     onPointerUp={event => {
       if (pointer.current === event.pointerId) event.currentTarget.releasePointerCapture(event.pointerId);
@@ -56,7 +57,7 @@ export function SidebarResize() {
     }}
     onDoubleClick={() => resize(248, true)}
     onKeyDown={event => {
-      const right = handle.current?.parentElement?.classList.contains("sidebar-right");
+      const right = isRight || handle.current?.parentElement?.classList.contains("sidebar-right");
       const next = {
         ArrowLeft: width + (right ? 16 : -16),
         ArrowRight: width + (right ? -16 : 16),

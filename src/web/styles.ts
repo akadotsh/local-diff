@@ -1242,6 +1242,10 @@ export const styles = stylex.create({
       "@media (max-width: 560px)": "none"
     }
   },
+  sidebarResizeRight: {
+    left: "auto",
+    right: "calc(var(--sidebar-width) - 4px)"
+  },
   markdownPreviewToolbar: {
     display: "flex",
     justifyContent: "flex-end",
