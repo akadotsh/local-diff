@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8
+
+- Batch Git patch requests and prefetch diffs ahead of scrolling for faster large-diff reviews.
+- Polish file preview tabs, icons, and background styling in Explorer mode.
+- Align the right-side sidebar resize handle and auto-dismiss staging status messages.
+- Broaden the Local Diff agent skill for pre-commit and pre-push reviews.
+
 ## 0.1.7
 
 - Scroll faster through diffs and source files in the terminal while keeping small trackpad movements precise.
