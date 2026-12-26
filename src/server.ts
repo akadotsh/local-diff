@@ -1,11 +1,11 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, realpathSync, watch as fsWatch } from 'node:fs';
-import { open, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
-import { dirname, extname, isAbsolute, resolve, sep } from 'node:path';
+import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { watch } from 'chokidar';
@@ -58,14 +58,132 @@ export function git(root: string, args: string[]) {
   return result.stdout;
 }
 
-async function gitAsync(root: string, args: string[]) {
-  const result = await execCommand('git', args, root, { ...process.env, GIT_OPTIONAL_LOCKS: '0' });
+async function gitAsync(root: string, args: string[], env?: NodeJS.ProcessEnv) {
+  const result = await execCommand('git', args, root, { ...process.env, ...env, GIT_OPTIONAL_LOCKS: '0' });
   if (result.error || result.status !== 0) throw new Error(result.stderr.trim() || result.error?.message || `git ${args[0]} failed`);
   return result.stdout;
 }
 
 export function reviewFile(root: string) {
   return resolve(root, git(root, ['rev-parse', '--git-path', 'local-diff.json']).trim());
+}
+
+const DIFF_MODES = ['all', 'working', 'staged', 'checkpoint'];
+type Checkpoint = { generation: string; tree: string; createdAt: number };
+
+async function checkpointScope(root: string) {
+  const [gitPaths, branch] = await Promise.all([
+    gitAsync(root, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--absolute-git-dir', '--git-path', 'index', '--git-path', 'objects']),
+    gitAsync(root, ['branch', '--show-current']),
+  ]);
+  const [common, worktree, index, objects] = gitPaths.trimEnd().split('\n');
+  const ref = branch.trim() || `detached:${(await gitAsync(root, ['rev-parse', 'HEAD'])).trim()}`;
+  const key = createHash('sha256').update(JSON.stringify([common, worktree, root, ref])).digest('hex');
+  const dataHome = process.env.XDG_DATA_HOME || '';
+  const data = resolve(isAbsolute(dataHome) ? dataHome : resolve(homedir(), '.local/share'), 'local-diff', 'checkpoints');
+  return { directory: resolve(data, key), index, objects, branch: branch.trim() };
+}
+
+type CheckpointScope = Awaited<ReturnType<typeof checkpointScope>>;
+
+async function readCheckpoint(scope: CheckpointScope): Promise<Checkpoint | null | undefined> {
+  try {
+    const value = JSON.parse(await readFile(resolve(scope.directory, 'checkpoint.json'), 'utf8'));
+    if (!value || typeof value.generation !== 'string' || !/^[0-9a-f-]{36}$/.test(value.generation)
+      || typeof value.tree !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value.tree)
+      || !Number.isFinite(value.createdAt) || value.createdAt <= 0 || value.createdAt > 8.64e15) return undefined;
+    return value;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined;
+  }
+}
+
+function checkpointObjects(scope: CheckpointScope, generation: string): NodeJS.ProcessEnv {
+  return {
+    GIT_OBJECT_DIRECTORY: resolve(scope.directory, generation),
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(scope.objects),
+  };
+}
+
+async function withTemporaryIndex<T>(
+  scope: CheckpointScope,
+  run: (env: NodeJS.ProcessEnv) => Promise<T>,
+): Promise<T> {
+  const directory = await mkdtemp(resolve(tmpdir(), 'local-diff-index-'));
+  const index = resolve(directory, 'index');
+  try {
+    await copyFile(scope.index, index).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    return await run({ GIT_INDEX_FILE: index });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+const temporaryIndexConfig = ['-c', 'core.splitIndex=false', '-c', 'core.fsmonitor=false'];
+
+async function updateCheckpoint(root: string, clear: boolean) {
+  const scope = await checkpointScope(root);
+  const previous = await readCheckpoint(scope);
+  const manifest = resolve(scope.directory, 'checkpoint.json');
+  let checkpoint: Checkpoint | null = null;
+  if (clear) {
+    await unlink(manifest).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  } else {
+    // Resolve existing ancestors first so a symlink cannot place the snapshot in the worktree.
+    let ancestor = scope.directory;
+    while (true) {
+      const physical = await realpath(ancestor).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (physical) {
+        const destination = resolve(physical, relative(ancestor, scope.directory));
+        if (destination === root || destination.startsWith(root + sep)) {
+          throw new Error('Checkpoint storage must be outside the working tree.');
+        }
+        break;
+      }
+      ancestor = dirname(ancestor);
+    }
+    const generation = randomUUID();
+    const objects = checkpointObjects(scope, generation);
+    const pending = resolve(scope.directory, generation + '.json');
+    await mkdir(objects.GIT_OBJECT_DIRECTORY!, { recursive: true, mode: 0o700 });
+    try {
+      const tree = await withTemporaryIndex(scope, async index => {
+        const env = { ...objects, ...index };
+        await gitAsync(root, [...temporaryIndexConfig, 'add', '-A', '--', '.'], env);
+        return (await gitAsync(root, [...temporaryIndexConfig, 'write-tree'], env)).trim();
+      });
+      if ((await checkpointScope(root)).directory !== scope.directory) {
+        throw new Error('The branch changed while creating the checkpoint. Try again.');
+      }
+      checkpoint = { generation, tree, createdAt: Date.now() };
+      await writeFile(pending, JSON.stringify(checkpoint), { mode: 0o600 });
+      await rename(pending, manifest);
+    } catch (error) {
+      await Promise.allSettled([rm(objects.GIT_OBJECT_DIRECTORY!, { recursive: true, force: true }), unlink(pending)]);
+      throw error;
+    }
+  }
+  if (previous) await rm(resolve(scope.directory, previous.generation), { recursive: true, force: true }).catch(() => {});
+  return { createdAt: checkpoint?.createdAt ?? null };
+}
+
+async function checkpointDiff(root: string, scope: CheckpointScope, checkpoint: Checkpoint, flags: string[], paths: string[] = []) {
+  return withTemporaryIndex(scope, async index => {
+    const env = { ...checkpointObjects(scope, checkpoint.generation), ...index };
+    const args = [...temporaryIndexConfig, '--literal-pathspecs'];
+    if (paths.length) {
+      const others = await gitAsync(root, [...args, 'ls-files', '--others', '--exclude-standard', '-z', '--', ...paths], env);
+      const untracked = others.split('\0').filter(Boolean);
+      if (untracked.length) await gitAsync(root, [...args, 'add', '-N', '--', ...untracked], env);
+    } else {
+      await gitAsync(root, [...args, 'add', '-N', '-A', '--', '.'], env);
+    }
+    return gitAsync(root, [...args, 'diff', '--ignore-submodules=dirty', ...flags, checkpoint.tree, '--', ...paths], env);
+  });
 }
 
 function quoteGitPath(prefix: string, path: string) {
@@ -200,9 +318,19 @@ async function attachDiffSignatures(
   baseRoot: string,
   entries: Omit<DiffFileSummary, 'signature'>[],
   ignoreWhitespace: boolean,
+  checkpointGeneration?: string,
 ): Promise<DiffFileSummary[]> {
   const wsSuffix = ignoreWhitespace ? ':w1' : '';
   return Promise.all(entries.map(async entry => {
+    if (checkpointGeneration) {
+      const info = await lstat(resolve(baseRoot, entry.name)).catch(() => undefined);
+      const working = info ? `${info.mode}:${info.size}:${info.mtimeMs}:${info.ctimeMs}` : 'deleted';
+      return {
+        ...entry,
+        ...(!entry.oldSha && info ? { patchBytes: info.size } : {}),
+        signature: `${checkpointGeneration}:${entry.oldSha ?? 'new'}:${entry.newSha ?? ''}:${working}${wsSuffix}`,
+      };
+    }
     if (entry.oldSha && entry.newSha) {
       return {
         ...entry,
@@ -262,7 +390,7 @@ export async function getDiffSummary(
   mode = 'all',
   options: { ignoreWhitespace?: boolean } = {},
 ): Promise<DiffSummaryResponse> {
-  if (!['all', 'working', 'staged'].includes(mode)) throw new Error(`Unknown diff mode: ${mode}`);
+  if (!DIFF_MODES.includes(mode)) throw new Error(`Unknown diff mode: ${mode}`);
   const baseRoot = await realpath(root);
   const ignoreWhitespace = Boolean(options.ignoreWhitespace);
   const statFlags = [
@@ -275,10 +403,10 @@ export async function getDiffSummary(
     ...(ignoreWhitespace ? ['-w'] : []),
   ];
 
-  const [porcelainRaw, branchRaw, headCheck] = await Promise.all([
+  const [porcelainRaw, scope, headCheck] = await Promise.all([
     gitAsync(baseRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
-    gitAsync(baseRoot, ['branch', '--show-current']),
-    mode === 'working'
+    checkpointScope(baseRoot),
+    mode === 'working' || mode === 'checkpoint'
       ? Promise.resolve({ status: 0, stdout: '', stderr: '' } as CommandResult)
       : execCommand('git', ['rev-parse', '--verify', 'HEAD'], baseRoot, { ...process.env, GIT_OPTIONAL_LOCKS: '0' }),
   ]);
@@ -286,8 +414,19 @@ export async function getDiffSummary(
   const hasHead = headCheck.status === 0;
   const { statuses, untracked } = parsePorcelainStatusZ(porcelainRaw);
 
+  let checkpoint = await readCheckpoint(scope);
   let trackedFiles: DiffFileSummary[] = [];
-  if (mode === 'all') {
+  if (mode === 'checkpoint') {
+    if (checkpoint) {
+      try {
+        const raw = await checkpointDiff(baseRoot, scope, checkpoint, ['--no-ext-diff', '--no-textconv', ...statFlags]);
+        const parsed = parseGitDiffStatZ(raw);
+        trackedFiles = await attachDiffSignatures(baseRoot, parsed.files, ignoreWhitespace, checkpoint.generation);
+      } catch {
+        checkpoint = undefined;
+      }
+    }
+  } else if (mode === 'all') {
     if (hasHead) {
       const rawOut = await gitAsync(baseRoot, ['diff-index', ...statFlags, 'HEAD']);
       const parsed = parseGitDiffStatZ(rawOut);
@@ -307,7 +446,7 @@ export async function getDiffSummary(
     trackedFiles = await attachDiffSignatures(baseRoot, parsed.files, ignoreWhitespace);
   }
 
-  const untrackedSummaries = mode === 'staged'
+  const untrackedSummaries = mode === 'staged' || mode === 'checkpoint'
     ? []
     : await addedFilesSummaries(baseRoot, untracked, true, trackedFiles.length);
 
@@ -322,7 +461,8 @@ export async function getDiffSummary(
   return {
     app: 'local-diff',
     root: baseRoot,
-    branch: branchRaw.trim(),
+    branch: scope.branch,
+    checkpoint: { createdAt: checkpoint?.createdAt ?? null, unavailable: checkpoint === undefined },
     shortstat: formatShortstat(totals),
     totals,
     files,
@@ -340,13 +480,20 @@ function selectSingleFilePatch(rawPatch: string, expectedPath: string): string {
   return chunks.find(chunk => patchFileName(chunk) === expectedPath) ?? chunks[0];
 }
 
-function trackedPatch(root: string, mode: string, paths: string[], ignoreWhitespace: boolean, detectRenames: boolean) {
+async function trackedPatch(root: string, mode: string, paths: string[], ignoreWhitespace: boolean, detectRenames: boolean) {
   const target = mode === 'all' ? ['HEAD'] : mode === 'staged' ? ['--cached'] : [];
-  return gitAsync(root, [
-    '--literal-pathspecs', 'diff', ...target, '--no-ext-diff', '--binary',
+  const flags = [
+    '--no-ext-diff', '--binary',
     detectRenames ? '--find-renames' : '--no-renames',
-    ...(ignoreWhitespace ? ['-w'] : []), '--', ...paths,
-  ]);
+    ...(ignoreWhitespace ? ['-w'] : []),
+  ];
+  if (mode === 'checkpoint') {
+    const scope = await checkpointScope(root);
+    const checkpoint = await readCheckpoint(scope);
+    if (!checkpoint) throw new Error('Checkpoint unavailable. Create a checkpoint to continue.');
+    return checkpointDiff(root, scope, checkpoint, [...flags, '--no-textconv'], paths);
+  }
+  return gitAsync(root, ['--literal-pathspecs', 'diff', ...target, ...flags, '--', ...paths]);
 }
 
 export async function getFilePatch(
@@ -355,7 +502,7 @@ export async function getFilePatch(
   path: string,
   options: { oldPath?: string; ignoreWhitespace?: boolean } = {},
 ): Promise<string> {
-  if (!['all', 'working', 'staged'].includes(mode)) throw new Error(`Unknown diff mode: ${mode}`);
+  if (!DIFF_MODES.includes(mode)) throw new Error(`Unknown diff mode: ${mode}`);
   if (!isSafeRepoPath(path) || (options.oldPath && !isSafeRepoPath(options.oldPath))) {
     throw new Error('Expected a repository-relative file path');
   }
@@ -364,7 +511,7 @@ export async function getFilePatch(
   let unborn = false;
   try {
     const raw = await trackedPatch(baseRoot, mode, paths, Boolean(options.ignoreWhitespace), true);
-    if (raw || mode === 'staged') return selectSingleFilePatch(raw, path);
+    if (raw || mode === 'staged' || mode === 'checkpoint') return selectSingleFilePatch(raw, path);
   } catch (error) {
     if (mode !== 'all') throw error;
     const head = await execCommand('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], baseRoot, { ...process.env, GIT_OPTIONAL_LOCKS: '0' });
@@ -379,10 +526,16 @@ export async function getFilePatch(
 }
 
 export async function getSnapshot(root: string, mode = 'all', options: { ignoreWhitespace?: boolean } = {}) {
-  if (!['all', 'working', 'staged'].includes(mode)) throw new Error(`Unknown diff mode: ${mode}`);
+  if (!DIFF_MODES.includes(mode)) throw new Error(`Unknown diff mode: ${mode}`);
   const baseRoot = await realpath(root);
   const diffFlags = ['--no-ext-diff', '--binary', '--find-renames', ...(options.ignoreWhitespace ? ['-w'] : [])];
   let tracked = '';
+  if (mode === 'checkpoint') {
+    const scope = await checkpointScope(baseRoot);
+    const checkpoint = await readCheckpoint(scope);
+    const patch = checkpoint ? await checkpointDiff(baseRoot, scope, checkpoint, [...diffFlags, '--no-textconv']) : '';
+    return { app: 'local-diff', root: baseRoot, branch: scope.branch, patch };
+  }
   if (mode === 'all') {
     const head = await execCommand('git', ['rev-parse', '--verify', 'HEAD'], baseRoot, { ...process.env, GIT_OPTIONAL_LOCKS: '0' });
     if (head.error) throw head.error;
@@ -481,13 +634,13 @@ async function readWorkingTreeText(root: string, path: string): Promise<{ conten
   }
 }
 
-async function readGitBlobText(root: string, revision: 'HEAD' | ':0', path: string): Promise<{ contents: string; blobSha: string } | Response> {
+async function readGitBlobText(root: string, revision: string, path: string, env?: NodeJS.ProcessEnv): Promise<{ contents: string; blobSha: string } | Response> {
   const base = await realpath(root);
   return new Promise(done => {
     execFile(
       'git',
       ['cat-file', 'blob', `${revision}:${path}`],
-      { cwd: base, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, encoding: 'buffer', maxBuffer: 1_050_000 },
+      { cwd: base, env: { ...process.env, ...env, GIT_OPTIONAL_LOCKS: '0' }, encoding: 'buffer', maxBuffer: 1_050_000 },
       (error, stdout) => {
         if (error) {
           const isMaxBuffer = /maxBuffer/i.test(error.message);
@@ -516,7 +669,7 @@ export async function repositoryFile(root: string, path: string) {
 }
 
 export async function diffContextFiles(root: string, mode = 'all', newPath: string, oldPath = newPath, pureRename = false) {
-  if (!['all', 'working', 'staged'].includes(mode)) {
+  if (!DIFF_MODES.includes(mode)) {
     return Response.json({ error: `Unknown diff mode: ${mode}` }, { status: 400 });
   }
   if (!isSafeRepoPath(newPath) || (!pureRename && !isSafeRepoPath(oldPath))) {
@@ -533,9 +686,11 @@ export async function diffContextFiles(root: string, mode = 'all', newPath: stri
       { headers: { 'x-new-blob-sha': newResult.blobSha } },
     );
   }
-  const readOld = mode === 'working'
-    ? readGitBlobText(root, ':0', oldPath)
-    : readGitBlobText(root, 'HEAD', oldPath);
+  const scope = mode === 'checkpoint' ? await checkpointScope(root) : undefined;
+  const checkpoint = scope && await readCheckpoint(scope);
+  if (scope && !checkpoint) return Response.json({ error: 'Checkpoint unavailable' }, { status: 404 });
+  const readOld = readGitBlobText(root, checkpoint ? checkpoint.tree : mode === 'working' ? ':0' : 'HEAD',
+    oldPath, scope && checkpoint ? checkpointObjects(scope, checkpoint.generation) : undefined);
   const [oldResult, newResult] = await Promise.all([readOld, readNew]);
   if (oldResult instanceof Response) return oldResult;
   if (newResult instanceof Response) return newResult;
@@ -767,6 +922,20 @@ export function createApp(
         },
       }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
     }
+    if (url.pathname === '/api/checkpoint') {
+      if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
+      if (req.method !== 'POST' && req.method !== 'DELETE') return new Response('Method not allowed', { status: 405 });
+      try {
+        const checkpoint = await updateCheckpoint(canonicalRoot, req.method === 'DELETE');
+        for (const client of clients) {
+          try { client.enqueue(new TextEncoder().encode('data: update\n\n')); }
+          catch { clients.delete(client); }
+        }
+        return Response.json(checkpoint);
+      } catch (error) {
+        return Response.json({ error: String(error) }, { status: 400 });
+      }
+    }
     if (url.pathname === '/api/diff-summary' && req.method === 'GET') {
       if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
       try {
@@ -782,7 +951,7 @@ export function createApp(
       if (!headerAuthorized) return new Response('Forbidden', { status: 403 });
       try {
         const { mode, paths, ignoreWhitespace } = await req.json();
-        if (!['all', 'working', 'staged'].includes(mode) || !Array.isArray(paths)
+        if (!DIFF_MODES.includes(mode) || !Array.isArray(paths)
           || !paths.length || paths.length > MAX_PATCH_BATCH_SIZE || paths.some(path => typeof path !== 'string' || !isSafeRepoPath(path))) {
           return Response.json({ error: 'Invalid patch request' }, { status: 400 });
         }

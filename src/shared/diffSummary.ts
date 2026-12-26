@@ -26,6 +26,7 @@ export type DiffSummaryResponse = {
   app: 'local-diff';
   root: string;
   branch: string;
+  checkpoint?: { createdAt: number | null; unavailable: boolean };
   shortstat: string;
   totals: DiffSummaryTotals;
   files: DiffFileSummary[];
