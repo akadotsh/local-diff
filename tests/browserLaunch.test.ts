@@ -65,6 +65,10 @@ test('browser, headless, and discovered Rex launches reuse the viewer', async t 
   await rm(calls);
   await run(process.execPath, [cli, '--no-open'], { cwd: root, env: { ...env, REX_SESSION: 'wrong-session', REX_BLOCK: 'wrong-pane' }, timeout: 10_000 });
   await assert.rejects(readFile(calls), { code: 'ENOENT' });
+  await run(process.execPath, [cli, '--web'], {
+    cwd: root, env: { ...env, REX_SESSION: 'wrong-session', REX_BLOCK: 'wrong-pane' }, timeout: 10_000,
+  });
+  assert.ok(JSON.parse(await readFile(calls, 'utf8')).includes(url));
   // A failing opener still leaves a usable URL and a successful CLI exit.
   await writeFile(join(root, opener), `#!${process.execPath}\nprocess.exit(1);\n`, { mode: 0o755 });
   const failed = await run(process.execPath, [cli], { cwd: root, env, timeout: 10_000 });

@@ -36,7 +36,7 @@ async function main() {
   }
   const options = parseCliArgs(process.argv.slice(2), process.cwd());
   if (options.help) {
-    console.log('local-diff — review local Git changes\n\nUsage: local-diff [--cwd PATH] [--rex | --no-open]\n\nRex terminal viewer: --rex (opens a split or a new Rex tab)\nOptional Rex integration: --split right|left|above|below, --session ID, --block ID\n\nOther commands: local-diff agent setup [--dry-run] [--force], local-diff upgrade [--check], local-diff --version\n\nRun inside a Git repository from any shell or coding agent. Opens your browser, or Pixel in a Rex pane. --no-open prints the viewer URL without opening a window. Requires Git. Requires Node.js 22 or newer for npm installations.');
+    console.log('local-diff — review local Git changes\n\nUsage: local-diff [--cwd PATH] [--web | --rex | --no-open]\n\nDefault browser: --web (opens your browser even inside Rex)\nRex terminal viewer: --rex (opens a split or a new Rex tab)\nOptional Rex integration: --split right|left|above|below, --session ID, --block ID\n\nOther commands: local-diff agent setup [--dry-run] [--force], local-diff upgrade [--check], local-diff --version\n\nRun inside a Git repository from any shell or coding agent. Opens your browser, or Pixel in a Rex pane. --no-open prints the viewer URL without opening a window. Requires Git. Requires Node.js 22 or newer for npm installations.');
     return;
   }
 
@@ -44,9 +44,10 @@ async function main() {
   const repoResult = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' });
   if (repoResult.error || repoResult.status !== 0) throw new Error(`Run inside a Git repository: ${repoResult.stderr?.trim() || repoResult.error?.message || 'git failed'}`);
   const root = await realpath(repoResult.stdout.trim());
-  let block = options.noOpen ? undefined : options.block;
-  let session = options.noOpen ? undefined : options.session || (block ? block : undefined);
-  if (!options.noOpen && !session && (options.rex || process.env.REX_BLOCK || process.env.REX_SESSION)) {
+  const useRex = !options.noOpen && !options.web;
+  let block = useRex ? options.block : undefined;
+  let session = useRex ? options.session || block : undefined;
+  if (useRex && !session && (options.rex || process.env.REX_BLOCK || process.env.REX_SESSION)) {
     let pane;
     try { pane = await discoverRexTarget(); }
     catch (error) { throw new Error(`Could not discover the Rex pane: ${error instanceof Error ? error.message : String(error)}. Pass --session and --block explicitly, or use --no-open.`); }

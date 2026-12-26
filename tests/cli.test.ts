@@ -18,6 +18,9 @@ test('parses Rex cwd, session, block, and split direction arguments', () => {
   assert.equal(parseCliArgs([], '/tmp').split, 'right');
   assert.equal(parseCliArgs(['--split=above'], '/tmp').split, 'above');
   assert.equal(parseCliArgs(['--no-open'], '/tmp').noOpen, true);
+  assert.equal(parseCliArgs(['--web'], '/tmp').web, true);
+  assert.throws(() => parseCliArgs(['--web', '--rex'], '/tmp'), /cannot be used together/);
+  assert.throws(() => parseCliArgs(['--no-open', '--web'], '/tmp'), /cannot be used together/);
   assert.equal(parseCliArgs(['--rex'], '/tmp').rex, true);
   assert.throws(() => parseCliArgs(['--rex', '--no-open'], '/tmp'), /cannot be used together/);
   assert.throws(() => parseCliArgs(['--split', 'diagonal'], '/tmp'), /must be right, left, above, or below/);

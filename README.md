@@ -61,6 +61,8 @@ To print the viewer URL without opening a window:
 local-diff --no-open
 ```
 
+Use `local-diff --web` to open the viewer in your default browser, even inside Rex.
+
 For remote use, forward the printed port to your computer and open the URL locally. The server listens on loopback only. Run `local-diff --help` for all options.
 
 ## Coding agents
