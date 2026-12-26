@@ -109,7 +109,23 @@ const SCOPE_OPTIONS = [
   { value: "all", label: "All changes" },
   { value: "working", label: "Working tree" },
   { value: "staged", label: "Staged" },
+  { value: "checkpoint", label: "Since checkpoint" },
 ] as const;
+function CheckpointAge({ createdAt }: { createdAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = Math.max(0, Math.floor((now - createdAt) / 60_000));
+  const age = minutes === 0 ? "Just now"
+    : minutes < 60 ? `${minutes} min ago`
+    : minutes < 1440 ? `${Math.floor(minutes / 60)} hr ago`
+    : `${Math.floor(minutes / 1440)} d ago`;
+  const date = new Date(createdAt);
+  return <time className="checkpoint-age" dateTime={date.toISOString()} title={date.toLocaleString()}>{age}</time>;
+}
+
 const NO_ANNOTATIONS: DiffLineAnnotation[] = [];
 type Selection = {
   id: string;
@@ -579,11 +595,19 @@ function App() {
   const [loadError, setLoadError] = useState("");
   const loadController = useRef<AbortController | null>(null);
   const [mode, setMode] = useState("all");
+  const [checkpointBusy, setCheckpointBusy] = useState(false);
+  const checkpointAt: number | null = data?.checkpoint?.createdAt ?? null;
+  const checkpointUnavailable = data?.checkpoint?.unavailable === true;
+  const checkpointAction = checkpointAt || checkpointUnavailable ? "Replace checkpoint" : "Create checkpoint";
   const [search, setSearch] = useState("");
   const [activeFile, setActiveFile] = useState<string>();
   const activeFileRef = useRef(activeFile);
   useLayoutEffect(() => { activeFileRef.current = activeFile; }, [activeFile]);
-  const [viewed, setViewed] = useState<Set<string>>(() => new Set());
+  const [reviewViewed, setReviewViewed] = useState<Set<string>>(() => new Set());
+  const [checkpointViewed, setCheckpointViewed] = useState<Set<string>>(() => new Set());
+  const viewed = mode === "checkpoint" ? checkpointViewed : reviewViewed;
+  const setViewed = mode === "checkpoint" ? setCheckpointViewed : setReviewViewed;
+  useEffect(() => setCheckpointViewed(new Set()), [checkpointAt, data?.branch]);
   const [expandedFiles, setExpandedFiles] = useState<Set<string>>(() => new Set());
   const [comments, setComments] = useState<any[]>([]);
   const [selection, setSelection] = useState<Selection>();
@@ -846,6 +870,28 @@ function App() {
   }, [mode, ignoreWhitespace]);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const changeCheckpoint = async (clear: boolean) => {
+    setCheckpointBusy(true);
+    try {
+      const response = await fetch("/api/checkpoint", {
+        method: clear ? "DELETE" : "POST",
+        headers: authHeaders,
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Could not update the checkpoint.");
+      if (!clear) {
+        setSidebarMode("changes");
+        setMobileView("diff");
+        setMode("checkpoint");
+      }
+      setStatus(clear ? "Checkpoint cleared." : "Checkpoint saved.", true);
+      void loadRef.current();
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not update the checkpoint.");
+    } finally {
+      setCheckpointBusy(false);
+    }
+  };
   const changeStage = useCallback((path: string, action: "stage" | "unstage") => {
     const request = stagingQueue.current.then(async () => {
       setStatus(`${action === "stage" ? "Staging" : "Unstaging"} ${path}…`);
@@ -1071,7 +1117,7 @@ function App() {
       next.has(name) ? next.delete(name) : next.add(name);
       return next;
     });
-  }, []);
+  }, [setViewed]);
   useEffect(() => () => {
     if (suppressScrollFrameRef.current !== null) {
       cancelAnimationFrame(suppressScrollFrameRef.current);
@@ -1121,7 +1167,7 @@ function App() {
         return;
       }
     }
-  }, [visibleFiles, activeFile, viewed]);
+  }, [visibleFiles, activeFile, viewed, setViewed]);
   const jumpToHunk = useCallback((direction: 1 | -1) => {
     const scroller = layoutRef.current?.querySelector<HTMLElement>(".diff-content .code-scroll");
     if (!scroller) return;
@@ -1167,6 +1213,11 @@ function App() {
     { label: "Changes: All", run: () => setMode("all") },
     { label: "Changes: Working Tree", run: () => setMode("working") },
     { label: "Changes: Staged", run: () => setMode("staged") },
+    { label: "Changes: Since checkpoint", run: () => { setMode("checkpoint"); setSidebarMode("changes"); setMobileView("diff"); } },
+    ...(!checkpointBusy ? [{ label: checkpointAction, run: () => void changeCheckpoint(false) }] : []),
+    ...(!checkpointBusy && (checkpointAt || checkpointUnavailable) ? [
+      { label: "Clear checkpoint", run: () => void changeCheckpoint(true) },
+    ] : []),
     ...(sidebarMode === "changes" && visibleFiles.length > 0 ? [
       { label: "Review: Next Hunk", shortcut: "j", run: () => jumpToHunk(1) },
       { label: "Review: Previous Hunk", shortcut: "k", run: () => jumpToHunk(-1) },
@@ -1265,7 +1316,7 @@ function App() {
       return next;
     });
     requestFilePatch(name, "high");
-  }, [requestFilePatch]);
+  }, [requestFilePatch, setViewed]);
   const expandCollapsedFile = useCallback((name: string) => {
     setExpandedFiles(current => {
       if (current.has(name)) return current;
@@ -1396,6 +1447,19 @@ function App() {
           <span>Go to file</span>
           <kbd className={stylex.props(styles.headerSearchShortcut).className}>{fileShortcutLabel}</kbd>
         </button>
+        {checkpointAt && <CheckpointAge createdAt={checkpointAt} />}
+        <button
+          type="button"
+          className={`header-icon-button ${stylex.props(styles.headerIconButton).className}`}
+          aria-label={checkpointAction}
+          title={checkpointAction}
+          disabled={checkpointBusy}
+          onClick={() => void changeCheckpoint(false)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 21V4m0 1h14l-3 4 3 4H5" />
+          </svg>
+        </button>
         <SelectMenu
           className="scope-select-trigger"
           ariaLabel="Change scope"
@@ -1451,7 +1515,7 @@ function App() {
               <button className={`sidebar-mode-button ${stylex.props(styles.sidebarModeButton).className}`} title="Changes" aria-label="Changes" aria-pressed={sidebarMode === "changes"} onClick={() => setSidebarMode("changes")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3 4 7l4 4M4 7h12M16 21l4-4-4-4m4 4H8" /></svg></button>
               <button className={`sidebar-mode-button ${stylex.props(styles.sidebarModeButton).className}`} title="Explorer" aria-label="Explorer" aria-pressed={sidebarMode === "explorer"} onClick={() => { setExplorerOpened(true); setSidebarMode("explorer"); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h10a2 2 0 0 1 2 2v12M4 7h8l4 4v10H4zM12 7v4h4" /></svg></button>
             </nav>
-            <h3 hidden={sidebarMode !== "changes"}>
+            <h3 hidden={sidebarMode !== "changes"} aria-label={mode === "checkpoint" ? `${fileSummaries.length} files changed since checkpoint` : undefined}>
               <span className={`sr-only ${stylex.props(styles.srOnly).className}`}>Changes</span> <span className={`file-count ${stylex.props(styles.fileCount).className}`}>{fileSummaries.length}</span>
             </h3>
             {sidebarMode === "changes" && (totals.added || totals.deleted) > 0 && (
@@ -1556,18 +1620,21 @@ function App() {
                   <rect x="3" y="3" width="18" height="18" rx="5" />
                 </svg>
               </div>
-              <h1>All caught up</h1>
+              <h1>{mode === "checkpoint" && !checkpointAt
+                ? checkpointUnavailable ? "Checkpoint unavailable" : "No checkpoint on this branch"
+                : "All caught up"}</h1>
               <p>
-                {mode === "staged"
+                {mode === "checkpoint"
+                  ? checkpointAt ? "No changes since the checkpoint." : "Create a checkpoint to compare future edits."
+                  : mode === "staged"
                     ? "No staged changes to review."
                     : mode === "working"
                       ? "No working tree changes to review."
                       : "Your working tree is clean."}
               </p>
-                <small>
-                  Edit a file{mode === "staged" ? " and stage it" : ""} to see
-                  changes here.
-                </small>
+              {mode !== "checkpoint" && <small>
+                Edit a file{mode === "staged" ? " and stage it" : ""} to see changes here.
+              </small>}
             </div>
           )}
           </Virtualizer>

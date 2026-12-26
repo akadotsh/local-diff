@@ -306,6 +306,10 @@
 html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 #root { display: flex; flex-direction: column; container-type: inline-size; }
 @container (width < 900px) { main { --wide-review-pane: 0; } }
+.checkpoint-age { color: var(--muted); font-size: 11px; white-space: nowrap; }
+@media (max-width: 560px) {
+  .app-header:has(.checkpoint-age) > .review-progress { display: none; }
+}
 .review-progress { white-space: nowrap; color: var(--muted); }
 .review-batch-note textarea { display: block; width: 100%; margin-block: 6px; font: inherit; }
 button, select, input, textarea { font: inherit; color: inherit; }

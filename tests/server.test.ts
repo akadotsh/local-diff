@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -645,5 +645,130 @@ describe('repository explorer', () => {
     });
     assert.equal((await app(new Request('http://localhost/api/diff-files?mode=all&path=mod.txt'))).status, 403);
     assert.equal((await app(request('/api/diff-files?mode=all&path=../secret'))).status, 400);
+  });
+});
+
+describe('review checkpoints', () => {
+  let storage: string;
+  let oldDataHome: string | undefined;
+  beforeEach(async () => {
+    storage = await mkdtemp(join(tmpdir(), 'local-diff-checkpoint-test-'));
+    oldDataHome = process.env.XDG_DATA_HOME;
+    process.env.XDG_DATA_HOME = storage;
+  });
+  afterEach(async () => {
+    if (oldDataHome === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = oldDataHome;
+    await rm(storage, { recursive: true, force: true });
+  });
+
+  function client(app = createApp(root, 'test-token')) {
+    return async (path: string, options: RequestInit = {}) => {
+      const response = await app(new Request(`http://localhost/api/${path}`, {
+        ...options,
+        headers: { 'x-review-token': 'test-token', ...options.headers },
+      }));
+      assert.equal(response.status, 200, await response.clone().text());
+      return response.json();
+    };
+  }
+
+  test('captures staged, unstaged and untracked content without changing Git or the worktree', async () => {
+    const api = client();
+    await writeFile(join(root, 'mod.txt'), 'staged\n');
+    git('add', 'mod.txt');
+    await writeFile(join(root, 'mod.txt'), 'checkpoint content\n');
+    await writeFile(join(root, 'untracked.txt'), 'untracked baseline\n');
+    const index = await readFile(join(root, '.git/index'));
+    const head = git('rev-parse', 'HEAD');
+    const objects = git('count-objects');
+    const status = git('status', '--porcelain');
+    const saved = await api('checkpoint', { method: 'POST' });
+    assert.ok(saved.createdAt > 0);
+    assert.deepEqual(await readFile(join(root, '.git/index')), index);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    assert.equal(git('count-objects'), objects);
+    assert.equal(git('status', '--porcelain'), status);
+    assert.equal(await readFile(join(root, 'mod.txt'), 'utf8'), 'checkpoint content\n');
+
+    git('gc', '--prune=now');
+    const restarted = client();
+    const unchanged = await restarted('diff-summary?mode=checkpoint');
+    assert.equal(unchanged.checkpoint.createdAt, saved.createdAt);
+    assert.equal(unchanged.totals.filesChanged, 0);
+
+    await writeFile(join(root, 'mod.txt'), 'before\n');
+    await writeFile(join(root, 'untracked.txt'), 'untracked edited\n');
+    await writeFile(join(root, 'addition.txt'), 'new file\n');
+    await rm(join(root, 'del.txt'));
+    await rename(join(root, 'removed.txt'), join(root, 'renamed.txt'));
+    const summary = await restarted('diff-summary?mode=checkpoint');
+    assert.equal(summary.totals.filesChanged, 5);
+    assert.deepEqual(summary.files.map((file: { name: string }) => file.name).sort(),
+      ['addition.txt', 'del.txt', 'mod.txt', 'renamed.txt', 'untracked.txt']);
+    assert.equal(summary.files.find((file: { name: string }) => file.name === 'renamed.txt').oldPath, 'removed.txt');
+    const { patch } = await restarted('diff-patch?mode=checkpoint&path=mod.txt');
+    assert.match(patch, /-checkpoint content\n\+before/);
+    const renamed = await restarted('diff-patch?mode=checkpoint&path=renamed.txt&oldPath=removed.txt');
+    assert.match(renamed.patch, /rename from removed.txt\nrename to renamed.txt/);
+    const batch = await restarted('diff-patches', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'checkpoint', paths: ['untracked.txt', 'addition.txt', 'del.txt'] }),
+    });
+    assert.match(batch[0], /-untracked baseline\n\+untracked edited/);
+    assert.match(batch[1], /new file mode/);
+    assert.match(batch[2], /deleted file mode/);
+    const context = await restarted('diff-files?mode=checkpoint&path=mod.txt');
+    assert.equal(context.oldFile.contents, 'checkpoint content\n');
+    assert.equal(context.newFile.contents, 'before\n');
+
+    await writeFile(join(root, 'untracked.txt'), 'untracked baseline\n');
+    const reverted = await restarted('diff-summary?mode=checkpoint');
+    assert.equal(reverted.totals.filesChanged, 4);
+    await restarted('checkpoint', { method: 'POST' });
+    assert.equal((await restarted('diff-summary?mode=checkpoint')).totals.filesChanged, 0);
+    await restarted('checkpoint', { method: 'DELETE' });
+    assert.equal((await restarted('diff-summary?mode=checkpoint')).checkpoint.createdAt, null);
+  });
+
+  test('keeps linked worktrees on the same branch independent', async () => {
+    const linked = join(storage, 'linked');
+    const branch = git('branch', '--show-current').trim();
+    git('worktree', 'add', '--force', '-q', linked, branch);
+    const primary = client();
+    const secondary = client(createApp(linked, 'test-token'));
+    await writeFile(join(root, 'mod.txt'), 'primary baseline\n');
+    await primary('checkpoint', { method: 'POST' });
+    assert.equal((await secondary('diff-summary?mode=checkpoint')).checkpoint.createdAt, null);
+    await writeFile(join(linked, 'mod.txt'), 'linked baseline\n');
+    await secondary('checkpoint', { method: 'POST' });
+    await writeFile(join(linked, 'mod.txt'), 'linked edit\n');
+    const linkedPatch = await secondary('diff-patch?mode=checkpoint&path=mod.txt');
+    assert.match(linkedPatch.patch, /-linked baseline\n\+linked edit/);
+    assert.equal((await primary('diff-summary?mode=checkpoint')).totals.filesChanged, 0);
+  });
+
+  test('isolates checkpoints by branch and recovers when snapshot objects are missing', async () => {
+    const api = client();
+    const branch = git('branch', '--show-current').trim();
+    await writeFile(join(root, 'local.txt'), 'baseline\n');
+    const saved = await api('checkpoint', { method: 'POST' });
+    git('switch', '-qc', 'other');
+    assert.deepEqual((await api('diff-summary?mode=checkpoint')).checkpoint, { createdAt: null, unavailable: false });
+    await api('checkpoint', { method: 'POST' });
+    git('switch', '-q', branch);
+    assert.equal((await api('diff-summary?mode=checkpoint')).checkpoint.createdAt, saved.createdAt);
+
+    const stores = join(storage, 'local-diff/checkpoints');
+    for (const scope of await readdir(stores)) {
+      for (const child of await readdir(join(stores, scope), { withFileTypes: true })) {
+        if (child.isDirectory()) await rm(join(stores, scope, child.name), { recursive: true });
+      }
+    }
+    const broken = await api('diff-summary?mode=checkpoint');
+    assert.deepEqual(broken.checkpoint, { createdAt: null, unavailable: true });
+    assert.equal(broken.totals.filesChanged, 0);
+    await api('checkpoint', { method: 'POST' });
+    assert.equal((await api('diff-summary?mode=checkpoint')).checkpoint.unavailable, false);
   });
 });
