@@ -12,6 +12,10 @@ export default defineConfig(({ command }) => ({
     }),
     react(),
   ],
+  optimizeDeps: {
+    // StyleX adds this import during transformation, after Vite's initial scan.
+    include: ['@stylexjs/stylex/lib/stylex-inject'],
+  },
   worker: {
     format: 'es',
   },
