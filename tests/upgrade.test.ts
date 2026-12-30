@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, unlinkSync 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { compareVersions, detectInstallation, installedVersion, latestVersion, pathExecutables, run, upgrade } from '../src/upgrade.js';
+import { compareVersions, detectInstallation, installedVersion, isHomebrewInstallation, latestVersion, pathExecutables, run, upgrade } from '../src/upgrade.js';
 
 test('semantic version precedence and validation', () => {
   for (const [a, b] of [['1.10.0', '1.9.0'], ['2.0.0', '1.99.0'], ['1.0.0', '1.0.0-rc.1'], ['1.0.0-rc.10', '1.0.0-rc.2'], ['1.0.0-a', '1.0.0-1'], ['1.0.0-a.1', '1.0.0-a']]) {
@@ -38,6 +38,28 @@ test('global ownership uses real package and executable paths', t => {
   assert.equal(detectInstallation(root, cli, paths, managerRun('pnpm')), 'pnpm');
   mkdirSync(join(root, '.git'));
   assert.throws(() => detectInstallation(root, cli, paths, managerRun('npm')), /development/);
+});
+
+test('Homebrew installation detection distinguishes Cellar formulas from npm globals', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'local-diff-brew-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cellarExec = join(dir, 'Cellar/local-diff/0.1.7/libexec/local-diff');
+  const brewBin = join(dir, 'bin/local-diff');
+  mkdirSync(join(dir, 'Cellar/local-diff/0.1.7/libexec'), { recursive: true });
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  writeFileSync(cellarExec, '', { mode: 0o755 });
+  symlinkSync(cellarExec, brewBin);
+  assert.equal(isHomebrewInstallation(cellarExec, ''), true);
+  assert.equal(isHomebrewInstallation(brewBin, ''), true);
+
+  const customCellar = join(dir, 'custom-cellar');
+  const customExec = join(customCellar, 'local-diff/0.1.7/libexec/local-diff');
+  mkdirSync(join(customCellar, 'local-diff/0.1.7/libexec'), { recursive: true });
+  writeFileSync(customExec, '', { mode: 0o755 });
+  assert.equal(isHomebrewInstallation(customExec, customCellar), true);
+
+  assert.equal(isHomebrewInstallation('/opt/homebrew/lib/node_modules/@akadotsh/local-diff/dist-node/cli.js', '/opt/homebrew/Cellar'), false);
+  assert.throws(() => detectInstallation(join(dir, 'Cellar/local-diff/0.1.7/libexec'), brewBin, [brewBin]), /brew upgrade local-diff/);
 });
 
 test('registry failures, invalid responses, and stable release', async () => {

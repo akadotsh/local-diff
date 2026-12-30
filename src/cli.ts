@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseCliArgs } from './shared/cliArgs.js';
 import { startServer } from './server.js';
 import { pixelCommand, runPixelCLI } from './pixel.js';
-import { installedVersion, standaloneVersion, upgrade } from './upgrade.js';
+import { homebrewUpgradeMessage, installedVersion, isHomebrewInstallation, standaloneVersion, upgrade } from './upgrade.js';
 import { setupAgents } from './agentSetup.js';
 import { discoverRexTarget } from './rexTarget.js';
 
@@ -29,8 +29,12 @@ async function main() {
   }
   if (commandArgs[0] === '--version' && commandArgs.length === 1) { console.log(installedVersion()); return; }
   if (commandArgs[0] === 'upgrade') {
-    if (standalone) throw new Error('To upgrade this standalone installation, rerun: curl -fsSL https://raw.githubusercontent.com/akadotsh/local-diff/main/install.sh | sh');
+    if (standalone) {
+      if (isHomebrewInstallation()) throw new Error(homebrewUpgradeMessage);
+      throw new Error('To upgrade this standalone installation, rerun: curl -fsSL https://raw.githubusercontent.com/akadotsh/local-diff/main/install.sh | sh');
+    }
     if (commandArgs.length > 2 || (commandArgs[1] !== undefined && commandArgs[1] !== '--check')) throw new Error('Usage: local-diff upgrade [--check]');
+    if (isHomebrewInstallation(process.argv[1])) throw new Error(homebrewUpgradeMessage);
     await upgrade(commandArgs[1] === '--check');
     return;
   }

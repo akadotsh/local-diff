@@ -33,6 +33,15 @@ test('standalone SEA runs without Node on PATH and serves packaged frontend and 
     const upgrade = spawnSync(executable, ['upgrade'], { encoding: 'utf8', env });
     assert.equal(upgrade.status, 1);
     assert.match(upgrade.stderr, /rerun: curl/);
+    const cellarBundle = join(sandbox, 'Cellar/local-diff/0.1.8/libexec');
+    await mkdir(join(sandbox, 'Cellar/local-diff/0.1.8'), { recursive: true });
+    await cp(resolve('dist-standalone'), cellarBundle, { recursive: true });
+    const brewBin = join(sandbox, 'brew-bin');
+    await mkdir(brewBin);
+    await symlink(join(cellarBundle, 'local-diff'), join(brewBin, 'local-diff'));
+    const brewUpgrade = spawnSync(join(brewBin, 'local-diff'), ['upgrade'], { encoding: 'utf8', env });
+    assert.equal(brewUpgrade.status, 1);
+    assert.match(brewUpgrade.stderr, /brew upgrade local-diff/);
     const help = spawnSync(executable, ['--help'], { encoding: 'utf8', env });
     assert.equal(help.status, 0, help.stderr);
     assert.match(help.stdout, /Usage: local-diff/);
