@@ -8,6 +8,7 @@ export const standaloneVersion = typeof LOCAL_DIFF_VERSION === 'undefined' ? und
 
 const name = '@akadotsh/local-diff';
 const manual = 'Upgrade manually with npm install -g @akadotsh/local-diff@latest or pnpm add -g @akadotsh/local-diff@latest, using the manager that installed Local Diff.';
+export const homebrewUpgradeMessage = 'This installation is managed by Homebrew. Upgrade with: brew upgrade local-diff';
 export const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export function installedVersion(root = packageRoot): string {
   if (standaloneVersion !== undefined) return standaloneVersion;
@@ -65,8 +66,19 @@ export function pathExecutables(path = process.env.PATH ?? ''): string[] {
   return paths;
 }
 
+export function isHomebrewInstallation(executablePath = process.execPath, cellar = process.env.HOMEBREW_CELLAR): boolean {
+  const resolved = real(executablePath) ?? resolve(executablePath);
+  const normalized = resolved.replaceAll('\\', '/');
+  if (cellar) {
+    const cellarRoot = (real(cellar) ?? resolve(cellar)).replaceAll('\\', '/').replace(/\/+$/, '');
+    if (normalized.startsWith(`${cellarRoot}/local-diff/`)) return true;
+  }
+  return normalized.includes('/Cellar/local-diff/');
+}
+
 type Manager = 'npm' | 'pnpm';
 export function detectInstallation(root: string, executable: string, paths: string[], execute = run): Manager {
+  if (isHomebrewInstallation(executable) || isHomebrewInstallation(root)) throw new Error(homebrewUpgradeMessage);
   const target = real(executable);
   if (!target || target !== real(join(root, 'dist-node/cli.js')) || existsSync(join(root, '.git')) || root.split(/[\\/]/).includes('_npx')) throw new Error(`Unsupported development, npx, or standalone installation. ${manual}`);
   if (!paths.length || paths.some(path => !pointsToPackage(path, target))) throw new Error(`Multiple or conflicting Local Diff executables on PATH, or the active installation is not on PATH. Remove conflicting installations first. ${manual}`);

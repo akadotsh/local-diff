@@ -6,6 +6,16 @@ A graphical Git diff viewer for any shell or coding agent, powered by [Pierre Di
 
 ## Installation
 
+### Homebrew (Apple Silicon macOS)
+
+Requires macOS 14 or newer and Git. Node.js and npm are not required.
+
+```sh
+brew install akadotsh/tap/local-diff
+```
+
+Upgrade with `brew upgrade local-diff` and uninstall with `brew uninstall local-diff`.
+
 ### Standalone (Apple Silicon macOS)
 
 Requires macOS 14 or newer and Git. Node.js and npm are not required.

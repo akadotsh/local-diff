@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Published GitHub release tag to publish to npm
+        description: Published GitHub release tag to publish
         required: true
         type: string
 
@@ -16,12 +16,18 @@ permissions:
 
 jobs:
   standalone:
-    if: github.event_name == 'release' && github.event.release.prerelease == false
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && github.event.release.prerelease == false)
     runs-on: macos-15
     permissions:
       contents: write
+    outputs:
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      version: ${{ steps.meta.outputs.version }}
+      sha256: ${{ steps.package.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -30,29 +36,157 @@ jobs:
         env:
           PIXEL_SKIP_DOWNLOAD: '1'
       - name: Verify release version
+        id: meta
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: node -e 'if (process.env.RELEASE_TAG !== `v${require("./package.json").version}`) process.exit(1)'
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "$RELEASE_TAG" != "v$version" ]; then
+            echo "Release tag $RELEASE_TAG does not match package version $version" >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            release_meta=$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease)
+            node -e 'const r = JSON.parse(process.argv[1]); if (r.isDraft || r.isPrerelease) { console.error("Refusing to publish standalone assets for draft or prerelease."); process.exit(1); }' "$release_meta"
+          fi
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: npm run check
       - run: npm run test:standalone
       - name: Package standalone release
+        id: package
         run: |
           cp local-diff.lua LICENSE dist-standalone/
           cp -R THIRD_PARTY_NOTICES dist-standalone/
           tar -czf local-diff-darwin-arm64.tar.gz -C dist-standalone local-diff dist hosts node_modules package.json local-diff.lua LICENSE THIRD_PARTY_NOTICES skills
           shasum -a 256 local-diff-darwin-arm64.tar.gz > local-diff-darwin-arm64.tar.gz.sha256
+          shasum -a 256 -c local-diff-darwin-arm64.tar.gz.sha256
+          sha256=$(cut -d ' ' -f 1 local-diff-darwin-arm64.tar.gz.sha256)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
       - name: Publish standalone assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
         run: gh release upload "$RELEASE_TAG" local-diff-darwin-arm64.tar.gz local-diff-darwin-arm64.tar.gz.sha256 --clobber
+      - name: Verify published standalone assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          assets=$(gh release view "$RELEASE_TAG" --json assets)
+          node -e '
+            const names = new Set(JSON.parse(process.argv[1]).assets.map(a => a.name));
+            for (const required of ["local-diff-darwin-arm64.tar.gz", "local-diff-darwin-arm64.tar.gz.sha256"]) {
+              if (!names.has(required)) {
+                console.error(`Missing published release asset: ${required}`);
+                process.exit(1);
+              }
+            }
+          ' "$assets"
+  homebrew:
+    needs: [standalone]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: akadotsh/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Update Homebrew formula
+        id: update
+        env:
+          VERSION: ${{ needs.standalone.outputs.version }}
+          RELEASE_TAG: ${{ needs.standalone.outputs.release_tag }}
+          SHA256: ${{ needs.standalone.outputs.sha256 }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+
+          const version = process.env.VERSION;
+          const releaseTag = process.env.RELEASE_TAG;
+          const sha256 = process.env.SHA256;
+
+          const parseSemver = (v) => {
+            const m = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(v);
+            if (!m) throw new Error(`Invalid release version: ${v}`);
+            return m.slice(1, 4).map(BigInt);
+          };
+          const compareSemver = (a, b) => {
+            const la = parseSemver(a);
+            const lb = parseSemver(b);
+            for (let i = 0; i < 3; i++) {
+              if (la[i] !== lb[i]) return la[i] > lb[i] ? 1 : -1;
+            }
+            return 0;
+          };
+
+          parseSemver(version);
+          if (releaseTag !== `v${version}`) throw new Error(`Tag ${releaseTag} does not match version ${version}`);
+          if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error(`Invalid SHA-256 digest: ${sha256}`);
+
+          const formulaPath = 'Formula/local-diff.rb';
+          const current = fs.readFileSync(formulaPath, 'utf8');
+          const currentVersionMatch =
+            current.match(/^\s*version\s+"([^"]+)"/m) ||
+            current.match(/releases\/download\/v([^/]+)\//);
+          if (!currentVersionMatch) throw new Error(`Cannot determine current version in ${formulaPath}`);
+          const currentVersion = currentVersionMatch[1];
+
+          if (compareSemver(currentVersion, version) > 0) {
+            console.log(`Skipping Homebrew formula update: current version ${currentVersion} is newer than ${version}.`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'changed=false\n');
+            process.exit(0);
+          }
+
+          const nextUrl = `https://github.com/akadotsh/local-diff/releases/download/${releaseTag}/local-diff-darwin-arm64.tar.gz`;
+          let updated = current;
+          if (!/^\s*url\s+"[^"]+"/m.test(updated) || !/^\s*sha256\s+"[^"]+"/m.test(updated)) {
+            throw new Error(`Formula ${formulaPath} is missing expected url or sha256 fields.`);
+          }
+          updated = updated.replace(/^(\s*url\s+)"[^"]+"/m, `$1"${nextUrl}"`);
+          if (/^\s*version\s+"[^"]+"/m.test(updated)) {
+            updated = updated.replace(/^(\s*version\s+)"[^"]+"/m, `$1"${version}"`);
+          }
+          updated = updated.replace(/^(\s*sha256\s+)"[^"]+"/m, `$1"${sha256}"`);
+
+          if (updated === current) {
+            console.log(`Homebrew formula is already up to date (${version}).`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'changed=false\n');
+            process.exit(0);
+          }
+
+          fs.writeFileSync(formulaPath, updated);
+          console.log(`Updated ${formulaPath} to ${version}.`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'changed=true\n');
+          EOF
+      - name: Commit and push formula update
+        if: steps.update.outputs.changed == 'true'
+        env:
+          VERSION: ${{ needs.standalone.outputs.version }}
+        run: |
+          if git diff --quiet Formula/local-diff.rb; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/local-diff.rb
+          git commit -m "local-diff ${VERSION}"
+          git push origin HEAD:main
   publish:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && github.event.release.prerelease == false)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref }}
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
