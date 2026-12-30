@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9
+
+- Add branch-scoped review checkpoints to capture staged, unstaged, and untracked changes without modifying Git or the working tree.
+- Add `--web` CLI option to force opening the viewer in your default browser even inside a Rex Terminal session.
+- Add Homebrew distribution support (`brew install akadotsh/tap/local-diff`) with automated formula updates and Homebrew-aware `local-diff upgrade` guidance.
+- Prebundle the StyleX runtime in Vite development builds.
+
 ## 0.1.8
 
 - Batch Git patch requests and prefetch diffs ahead of scrolling for faster large-diff reviews.
